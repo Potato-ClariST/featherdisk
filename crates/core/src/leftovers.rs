@@ -233,6 +233,7 @@ pub fn scan(roots: &[PathBuf], p: &Progress) -> Vec<Leftover> {
             .collect()
     });
     all.sort_by(|a, b| b.size.cmp(&a.size));
+    crate::walker::trim_heap();
     all
 }
 

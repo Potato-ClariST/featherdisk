@@ -419,6 +419,7 @@ fn find_inner(roots: &[PathBuf], min_size: u64, p: &Progress) -> Vec<DupGroup> {
         m = end;
     }
     groups.sort_by(|a, b| b.wasted().cmp(&a.wasted()));
+    crate::walker::trim_heap();
     groups
 }
 

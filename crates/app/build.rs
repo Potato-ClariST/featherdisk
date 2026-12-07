@@ -59,7 +59,7 @@ fn main() {
     println!("cargo:rerun-if-changed=app.manifest");
     let out = std::path::PathBuf::from(std::env::var("OUT_DIR").unwrap());
     let ico_path = out.join("app.ico");
-    std::fs::write(&ico_path, ico(&[16, 20, 24, 32, 40, 48, 64, 128, 256])).unwrap();
+    std::fs::write(&ico_path, ico(&[16, 32, 48, 64])).unwrap();
     let manifest = Path::new(env!("CARGO_MANIFEST_DIR")).join("app.manifest");
     let version = env!("CARGO_PKG_VERSION");
     let parts: Vec<&str> = version.split('.').collect();
@@ -99,4 +99,8 @@ END
     let rc_file = out.join("app.rc");
     std::fs::write(&rc_file, rc).unwrap();
     let _ = embed_resource::compile(&rc_file, embed_resource::NONE);
+    println!("cargo:rustc-link-arg=/OPT:REF");
+    println!("cargo:rustc-link-arg=/OPT:ICF");
+    println!("cargo:rustc-link-arg=/DELAYLOAD:msi.dll");
+    println!("cargo:rustc-link-lib=delayimp");
 }

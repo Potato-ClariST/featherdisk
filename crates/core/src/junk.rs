@@ -266,11 +266,17 @@ pub fn scan_category(cat: &Category, elevated: bool, p: &Progress) -> CategorySc
             Target::RecycleBin => out.recycle = recycle::query(),
         }
     }
+    out.dir_paths.shrink_to_fit();
+    out.name_buf.shrink_to_fit();
+    out.file_recs.shrink_to_fit();
+    out.empty_dirs.shrink_to_fit();
     out
 }
 
 pub fn scan(cats: &[Category], elevated: bool, p: &Progress) -> Vec<CategoryScan> {
-    io_pool().install(|| cats.par_iter().map(|c| scan_category(c, elevated, p)).collect())
+    let out = io_pool().install(|| cats.par_iter().map(|c| scan_category(c, elevated, p)).collect());
+    crate::walker::trim_heap();
+    out
 }
 
 #[derive(Debug, Default, Clone)]

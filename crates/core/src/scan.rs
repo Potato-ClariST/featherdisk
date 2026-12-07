@@ -190,6 +190,11 @@ impl ScanTree {
     pub fn mem_bytes(&self) -> usize {
         self.dirs.capacity() * std::mem::size_of::<DirEntry>() + self.names.capacity()
     }
+
+    pub fn shrink_to_fit(&mut self) {
+        self.dirs.shrink_to_fit();
+        self.names.shrink_to_fit();
+    }
 }
 
 #[derive(Clone, Debug)]

@@ -50,9 +50,12 @@ pub fn install(ctx: &egui::Context) {
     let mut front: Vec<String> = Vec::new();
     let mut back: Vec<String> = Vec::new();
 
-    if let Some(fd) = load("segoeui.ttf") {
-        fonts.font_data.insert("segoe".into(), Arc::new(fd));
-        front.push("segoe".into());
+    for file in ["segoeui.ttf", "arial.ttf", "tahoma.ttf"] {
+        if let Some(fd) = load(file) {
+            fonts.font_data.insert("segoe".into(), Arc::new(fd));
+            front.push("segoe".into());
+            break;
+        }
     }
     // First CJK font found wins; all ship with Windows 10/11.
     for file in ["msjh.ttc", "msyh.ttc", "mingliub.ttc", "simsun.ttc", "YuGothR.ttc", "malgun.ttf"] {

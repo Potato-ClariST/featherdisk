@@ -13,11 +13,71 @@ mod util;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+use windows_sys::Win32::Foundation::{GlobalFree, HANDLE};
+use windows_sys::Win32::System::DataExchange::{
+    CloseClipboard, EmptyClipboard, GetClipboardData, OpenClipboard, SetClipboardData,
+};
+use windows_sys::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
 use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
 use winit::event::WindowEvent;
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
+use winit::keyboard::Key;
 use winit::window::{Icon, Window, WindowId};
+
+const CF_UNICODETEXT: u32 = 13;
+
+fn clipboard_get_text() -> Option<String> {
+    unsafe {
+        if OpenClipboard(std::ptr::null_mut()) == 0 {
+            return None;
+        }
+        let handle = GetClipboardData(CF_UNICODETEXT);
+        let text = if !handle.is_null() {
+            let ptr = GlobalLock(handle as _) as *const u16;
+            if !ptr.is_null() {
+                let mut len = 0usize;
+                while *ptr.add(len) != 0 {
+                    len += 1;
+                }
+                let s = String::from_utf16_lossy(std::slice::from_raw_parts(ptr, len));
+                GlobalUnlock(handle as _);
+                Some(s)
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        CloseClipboard();
+        text
+    }
+}
+
+fn clipboard_set_text(text: &str) {
+    let wide: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
+    let bytes = wide.len() * 2;
+    unsafe {
+        if OpenClipboard(std::ptr::null_mut()) == 0 {
+            return;
+        }
+        EmptyClipboard();
+        let hmem = GlobalAlloc(GMEM_MOVEABLE, bytes);
+        if !hmem.is_null() {
+            let dst = GlobalLock(hmem) as *mut u16;
+            if !dst.is_null() {
+                std::ptr::copy_nonoverlapping(wide.as_ptr(), dst, wide.len());
+                GlobalUnlock(hmem);
+                if SetClipboardData(CF_UNICODETEXT, hmem as HANDLE).is_null() {
+                    GlobalFree(hmem);
+                }
+            } else {
+                GlobalFree(hmem);
+            }
+        }
+        CloseClipboard();
+    }
+}
 
 struct Host {
     window: Option<Arc<Window>>,
@@ -27,6 +87,8 @@ struct Host {
     renderer: sw_render::SwRenderer,
     repaint_at: Option<Instant>,
     proxy: EventLoopProxy<()>,
+    ctrl: bool,
+    pending_events: Vec<egui::Event>,
 }
 
 impl Host {
@@ -39,6 +101,8 @@ impl Host {
             renderer: sw_render::SwRenderer::default(),
             repaint_at: None,
             proxy,
+            ctrl: false,
+            pending_events: Vec::new(),
         }
     }
 }
@@ -86,45 +150,76 @@ impl ApplicationHandler<()> for Host {
             return;
         };
 
-        if matches!(event, WindowEvent::CloseRequested) {
-            app.save_settings();
-            event_loop.exit();
-            return;
-        }
-
-        if matches!(event, WindowEvent::RedrawRequested) {
-            let raw_input = state.take_egui_input(window);
-            let full_output = self.egui_ctx.run(raw_input, |ctx| app.update(ctx));
-            state.handle_platform_output(window, full_output.platform_output);
-
-            if let Some(vp) = full_output.viewport_output.get(&egui::ViewportId::ROOT) {
-                if vp.commands.iter().any(|c| matches!(c, egui::ViewportCommand::Close)) {
-                    app.save_settings();
-                    event_loop.exit();
-                    return;
-                }
-                let delay = vp.repaint_delay;
-                if delay.is_zero() {
-                    self.repaint_at = None;
-                    window.request_redraw();
-                } else if delay < Duration::from_secs(3600) {
-                    self.repaint_at = Some(Instant::now() + delay);
-                } else {
-                    self.repaint_at = None;
+        match &event {
+            WindowEvent::CloseRequested => {
+                app.save_settings();
+                event_loop.exit();
+                return;
+            }
+            WindowEvent::ModifiersChanged(m) => {
+                self.ctrl = m.state().control_key();
+            }
+            WindowEvent::KeyboardInput { event: ke, .. }
+                if self.ctrl && ke.state.is_pressed() =>
+            {
+                if let Key::Character(s) = &ke.logical_key {
+                    if s.eq_ignore_ascii_case("v") {
+                        if let Some(text) = clipboard_get_text() {
+                            self.pending_events.push(egui::Event::Paste(text));
+                            window.request_redraw();
+                        }
+                    }
                 }
             }
-
-            self.renderer.apply_textures(&full_output.textures_delta);
-            let ppp = self.egui_ctx.pixels_per_point();
-            let primitives = self.egui_ctx.tessellate(full_output.shapes, ppp);
-            let size = window.inner_size();
-            self.renderer.render(&primitives, size.width, size.height, ppp, theme::BG);
-            if let Ok(h) = window.window_handle() {
-                if let RawWindowHandle::Win32(w) = h.as_raw() {
-                    self.renderer.present_gdi(w.hwnd.get() as _);
+            WindowEvent::RedrawRequested => {
+                let mut raw_input = state.take_egui_input(window);
+                if !self.pending_events.is_empty() {
+                    raw_input.events.append(&mut self.pending_events);
                 }
+                let full_output = self.egui_ctx.run(raw_input, |ctx| app.update(ctx));
+                for cmd in &full_output.platform_output.commands {
+                    if let egui::OutputCommand::CopyText(text) = cmd {
+                        clipboard_set_text(text);
+                    }
+                }
+                state.handle_platform_output(window, full_output.platform_output);
+
+                if let Some(vp) = full_output.viewport_output.get(&egui::ViewportId::ROOT) {
+                    if vp.commands.iter().any(|c| matches!(c, egui::ViewportCommand::Close)) {
+                        app.save_settings();
+                        event_loop.exit();
+                        return;
+                    }
+                    let delay = vp.repaint_delay;
+                    if delay.is_zero() {
+                        self.repaint_at = None;
+                        window.request_redraw();
+                    } else if delay < Duration::from_secs(3600) {
+                        self.repaint_at = Some(Instant::now() + delay);
+                    } else {
+                        self.repaint_at = None;
+                    }
+                }
+
+                self.renderer.apply_textures(&full_output.textures_delta);
+                let ppp = self.egui_ctx.pixels_per_point();
+                let primitives = self.egui_ctx.tessellate(full_output.shapes, ppp);
+                let size = window.inner_size();
+                if let Ok(h) = window.window_handle() {
+                    if let RawWindowHandle::Win32(w) = h.as_raw() {
+                        self.renderer.render_and_present(
+                            w.hwnd.get() as _,
+                            &primitives,
+                            size.width,
+                            size.height,
+                            ppp,
+                            theme::BG,
+                        );
+                    }
+                }
+                return;
             }
-            return;
+            _ => {}
         }
 
         let resp = state.on_window_event(window, &event);

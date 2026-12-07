@@ -755,11 +755,17 @@ pub fn scan_volume(letter: char, p: &Progress) -> io::Result<ScanResult> {
 
     let root_name = format!("{letter}:\\");
     let top_candidates: Vec<_> = top_heap.into_iter().map(|Reverse(x)| x).collect();
-    let (tree, top_files) = build_scan_tree(root_name.clone(), &dir_map, &raw_dirs, &dir_names, top_candidates)?;
+    let (mut tree, top_files) = build_scan_tree(root_name.clone(), &dir_map, &raw_dirs, &dir_names, top_candidates)?;
+    tree.shrink_to_fit();
+    drop(dir_map);
+    drop(raw_dirs);
+    drop(dir_names);
 
     p.add_items(tree.root().file_count as u64);
     p.add_bytes(tree.root().size);
-    Ok(scan::finish(PathBuf::from(root_name), tree, ext, top_files, 0, start.elapsed(), ScanMethod::Mft, false))
+    let res = scan::finish(PathBuf::from(root_name), tree, ext, top_files, 0, start.elapsed(), ScanMethod::Mft, false);
+    crate::walker::trim_heap();
+    Ok(res)
 }
 
 #[cfg(test)]

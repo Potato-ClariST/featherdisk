@@ -284,8 +284,8 @@ pub fn io_pool() -> &'static rayon::ThreadPool {
     POOL.get_or_init(|| {
         let n = std::thread::available_parallelism().map_or(4, |n| n.get());
         rayon::ThreadPoolBuilder::new()
-            .num_threads(n.clamp(4, 12))
-            .stack_size(2 << 20)
+            .num_threads(n.clamp(4, 6))
+            .stack_size(512 << 10)
             .build()
             .expect("io thread pool")
     })
@@ -297,11 +297,21 @@ pub fn cpu_pool() -> &'static rayon::ThreadPool {
     POOL.get_or_init(|| {
         let n = std::thread::available_parallelism().map_or(4, |n| n.get());
         rayon::ThreadPoolBuilder::new()
-            .num_threads(n.clamp(2, 12))
-            .stack_size(2 << 20)
+            .num_threads(n.clamp(2, 8))
+            .stack_size(512 << 10)
             .build()
             .expect("cpu thread pool")
     })
+}
+
+/// Return unused free pages from the MSVC CRT heap back to Windows.
+pub fn trim_heap() {
+    extern "C" {
+        fn _heapmin() -> i32;
+    }
+    unsafe {
+        let _ = _heapmin();
+    }
 }
 
 struct ThreadAcc {
@@ -494,7 +504,8 @@ pub fn scan(root: &Path, p: &Progress) -> ScanResult {
     let display = root.to_string_lossy().into_owned();
     let mut root_wide = long_path_wide(root);
     let temp_root = pool.install(|| scan_dir(&mut root_wide, display.into(), &ctx));
-    let tree = flatten_tree(temp_root);
+    let mut tree = flatten_tree(temp_root);
+    tree.shrink_to_fit();
 
     let mut ext = ExtMap::default();
     let mut top_heap: BinaryHeap<Reverse<(u64, u64, PathBuf)>> = BinaryHeap::new();
@@ -513,7 +524,7 @@ pub fn scan(root: &Path, p: &Progress) -> ScanResult {
     let top_files: Vec<TopFile> =
         top_heap.into_iter().map(|Reverse((size, modified, path))| TopFile { path, size, modified }).collect();
 
-    scan::finish(
+    let res = scan::finish(
         root.to_path_buf(),
         tree,
         ext,
@@ -522,7 +533,9 @@ pub fn scan(root: &Path, p: &Progress) -> ScanResult {
         start.elapsed(),
         ScanMethod::Walker,
         p.is_cancelled(),
-    )
+    );
+    trim_heap();
+    res
 }
 
 #[cfg(test)]
