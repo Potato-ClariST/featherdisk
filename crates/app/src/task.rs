@@ -18,8 +18,7 @@ impl<T: Send + 'static> Task<T> {
         let ctx = ctx.clone();
         let handle = thread::Builder::new()
             .name("worker".into())
-            // Deep folder trees recurse; give them room.
-            .stack_size(64 << 20)
+            .stack_size(4 << 20)
             .spawn(move || {
                 let r = f(&p);
                 ctx.request_repaint();

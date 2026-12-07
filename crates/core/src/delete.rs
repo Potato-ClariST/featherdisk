@@ -45,6 +45,14 @@ pub fn remove_junk_file(path: &Path, roots: &[PathBuf]) -> io::Result<()> {
     remove_file_force(path)
 }
 
+/// Delete one junk file using pre-normalised `norm_roots`.
+pub fn remove_junk_file_norm(path: &Path, norm_roots: &[String]) -> io::Result<()> {
+    if !safety::junk_allowed_norm(path, norm_roots) {
+        return Err(denied());
+    }
+    remove_file_force(path)
+}
+
 #[derive(Default, Debug)]
 pub struct UserDeleteReport {
     pub deleted: Vec<PathBuf>,

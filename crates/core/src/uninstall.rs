@@ -30,9 +30,14 @@ pub fn split_command(cmd: &str) -> Option<(String, String)> {
         return Some((rest[..end].to_string(), rest[end + 1..].trim().to_string()));
     }
     let lower = cmd.to_ascii_lowercase();
-    if let Some(i) = lower.find(".exe") {
-        let end = i + 4;
-        return Some((cmd[..end].to_string(), cmd[end..].trim().to_string()));
+    let mut pos = 0;
+    while let Some(rel) = lower[pos..].find(".exe") {
+        let end = pos + rel + 4;
+        let next = cmd.as_bytes().get(end).copied();
+        if next.is_none() || next.is_some_and(|b| b.is_ascii_whitespace() || b == b'"' || b == b',') {
+            return Some((cmd[..end].to_string(), cmd[end..].trim().to_string()));
+        }
+        pos = end;
     }
     match cmd.split_once(char::is_whitespace) {
         Some((a, b)) => Some((a.to_string(), b.trim().to_string())),
@@ -298,54 +303,95 @@ fn dir_name_norm(p: &Path) -> String {
     p.file_name().map(|n| norm_name(&n.to_string_lossy())).unwrap_or_default()
 }
 
-/// Folder size and newest modification time (Unix seconds).
-pub fn folder_stats(dir: &Path) -> (u64, u64) {
-    fn walk(dir: &str, acc: &mut (u64, u64)) {
-        let Ok(entries) = crate::walker::list_dir(dir) else { return };
-        for e in entries {
+/// Folder size and newest modification time (Unix seconds), with optional cancellation.
+pub fn folder_stats_cancel(dir: &Path, p: Option<&Progress>) -> (u64, u64) {
+    use windows_sys::Win32::Storage::FileSystem::{FILE_ATTRIBUTE_COMPRESSED, FILE_ATTRIBUTE_SPARSE_FILE};
+    fn walk(dir_wide: &mut Vec<u16>, acc: &mut (u64, u64), p: Option<&Progress>) {
+        if p.is_some_and(|pr| pr.is_cancelled()) {
+            return;
+        }
+        let mut subdirs: Vec<Vec<u16>> = Vec::new();
+        let res = crate::walker::visit_dir_wide(dir_wide, |e, dw| {
             acc.1 = acc.1.max(e.modified);
             if e.is_dir {
                 if !e.link {
-                    walk(&crate::walker::join(dir, &e.name), acc);
+                    subdirs.push(e.name_wide.to_vec());
                 }
             } else {
-                acc.0 += e.disk_size;
+                let disk_size = if e.cloud {
+                    0
+                } else if e.attrs & (FILE_ATTRIBUTE_SPARSE_FILE | FILE_ATTRIBUTE_COMPRESSED) != 0 {
+                    crate::walker::compressed_size_wide(dw, e.name_wide).unwrap_or(e.size)
+                } else {
+                    e.size
+                };
+                acc.0 += disk_size;
             }
+        });
+        if res.is_err() {
+            return;
+        }
+        for sub in subdirs {
+            if p.is_some_and(|pr| pr.is_cancelled()) {
+                break;
+            }
+            let orig = dir_wide.len();
+            if dir_wide.last() != Some(&(b'\\' as u16)) {
+                dir_wide.push(b'\\' as u16);
+            }
+            dir_wide.extend_from_slice(&sub);
+            walk(dir_wide, acc, p);
+            dir_wide.truncate(orig);
         }
     }
     let mut acc = (0, 0);
-    walk(&crate::walker::long_path(dir), &mut acc);
+    let mut w = crate::walker::long_path_wide(dir);
+    walk(&mut w, &mut acc, p);
     acc
+}
+
+/// Folder size and newest modification time (Unix seconds).
+pub fn folder_stats(dir: &Path) -> (u64, u64) {
+    folder_stats_cancel(dir, None)
 }
 
 /// Local path a .lnk file points at (from its LinkInfo block), lowercased.
 pub fn lnk_target(path: &Path) -> Option<String> {
     let b = std::fs::read(path).ok()?;
-    let u32_at = |o: usize| b.get(o..o + 4).map(|s| u32::from_le_bytes(s.try_into().unwrap()));
-    let u16_at = |o: usize| b.get(o..o + 2).map(|s| u16::from_le_bytes(s.try_into().unwrap()));
+    let u32_at = |o: usize| -> Option<u32> {
+        let end = o.checked_add(4)?;
+        b.get(o..end).map(|s| u32::from_le_bytes(s.try_into().unwrap()))
+    };
+    let u16_at = |o: usize| -> Option<u16> {
+        let end = o.checked_add(2)?;
+        b.get(o..end).map(|s| u16::from_le_bytes(s.try_into().unwrap()))
+    };
     if u32_at(0)? != 0x4C {
         return None;
     }
     let flags = u32_at(0x14)?;
-    let mut off = 0x4C;
+    let mut off = 0x4Cusize;
     if flags & 0x1 != 0 {
-        off += 2 + u16_at(off)? as usize;
+        let id_len = u16_at(off)? as usize;
+        off = off.checked_add(2)?.checked_add(id_len)?;
     }
     if flags & 0x2 == 0 {
         return None;
     }
     let li = off;
-    let header = u32_at(li + 4)? as usize;
+    let header = u32_at(li.checked_add(4)?)? as usize;
     if header >= 0x24 {
-        let uo = u32_at(li + 0x1C)? as usize;
+        let uo = u32_at(li.checked_add(0x1C)?)? as usize;
         if uo > 0 {
-            let start = li + uo;
-            let units: Vec<u16> = b.get(start..)?.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).take_while(|&c| c != 0).collect();
+            let start = li.checked_add(uo)?;
+            let units: Vec<u16> =
+                b.get(start..)?.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).take_while(|&c| c != 0).collect();
             return Some(String::from_utf16_lossy(&units).to_lowercase());
         }
     }
-    let ao = u32_at(li + 0x10)? as usize;
-    let s: Vec<u8> = b.get(li + ao..)?.iter().copied().take_while(|&c| c != 0).collect();
+    let ao = u32_at(li.checked_add(0x10)?)? as usize;
+    let start = li.checked_add(ao)?;
+    let s: Vec<u8> = b.get(start..)?.iter().copied().take_while(|&c| c != 0).collect();
     Some(String::from_utf8_lossy(&s).to_lowercase())
 }
 
@@ -404,15 +450,26 @@ pub fn find_remnants(p: &Program, others: &[Program]) -> Vec<Remnant> {
     for sd in shortcut_dirs() {
         let mut files: Vec<PathBuf> = Vec::new();
         for entry in std::fs::read_dir(&sd).into_iter().flatten().flatten() {
+            let Ok(ft) = entry.file_type() else { continue };
+            if ft.is_symlink() {
+                continue;
+            }
             let path = entry.path();
-            if path.is_dir() {
+            if ft.is_dir() {
                 let dn = dir_name_norm(&path);
                 if !n.names.is_empty() && (n.names.contains(&dn) || (!n.publisher.is_empty() && dn == n.publisher && subdirs(&path).is_empty() && others.iter().all(|o| o.id == p.id || norm_publisher(&o.publisher) != n.publisher))) {
                     if seen.insert(safety::norm(&path)) {
                         out.push(Remnant { kind: RemnantKind::Shortcut(path), size: 0, sure: true });
                     }
                 } else {
-                    files.extend(std::fs::read_dir(&path).into_iter().flatten().flatten().map(|e| e.path()));
+                    files.extend(
+                        std::fs::read_dir(&path)
+                            .into_iter()
+                            .flatten()
+                            .flatten()
+                            .filter(|e| e.file_type().is_ok_and(|t| !t.is_symlink() && !t.is_dir()))
+                            .map(|e| e.path()),
+                    );
                 }
             } else {
                 files.push(path);
@@ -534,39 +591,39 @@ pub fn remove_remnants(items: &[Remnant], p: &Progress) -> RemovalReport {
         if p.is_cancelled() {
             break;
         }
-        let result: Result<(), String> = match &r.kind {
+        let result: Result<bool, String> = match &r.kind {
             RemnantKind::Process { pid, .. } => {
                 if procs::kill(*pid) {
                     std::thread::sleep(Duration::from_millis(300));
-                    Ok(())
+                    Ok(true)
                 } else {
                     Err("could not end process".into())
                 }
             }
             RemnantKind::Service(name) => {
                 let _ = sc(&["stop", name]);
-                sc(&["delete", name])
+                sc(&["delete", name]).map(|()| true)
             }
             RemnantKind::File(path) | RemnantKind::Shortcut(path) | RemnantKind::Folder(path) => {
                 let msi_cache = matches!(r.kind, RemnantKind::File(_)) && crate::orphans::is_installer_cache_file(path);
                 if !safety::uninstall_allowed(path) && !msi_cache {
                     Err("protected".into())
-                } else if !path.exists() {
-                    Ok(())
+                } else if std::fs::symlink_metadata(path).is_err() {
+                    Ok(false)
                 } else {
-                    trash::delete(path).map_err(|e| e.to_string())
+                    trash::delete(path).map(|()| true).map_err(|e| e.to_string())
                 }
             }
             RemnantKind::Registry(key) => {
                 if !key.exists() {
-                    Ok(())
+                    Ok(false)
                 } else {
                     let _ = std::fs::create_dir_all(&backup_dir);
                     reg_n += 1;
                     let file = backup_dir.join(format!("{reg_n:03}.reg"));
                     if key.export(&file) {
                         rep.backup = Some(backup_dir.clone());
-                        key.delete()
+                        key.delete().map(|()| true)
                     } else {
                         Err("backup failed, key kept".into())
                     }
@@ -574,11 +631,12 @@ pub fn remove_remnants(items: &[Remnant], p: &Progress) -> RemovalReport {
             }
         };
         match result {
-            Ok(()) => {
+            Ok(true) => {
                 rep.removed += 1;
                 rep.freed += r.size;
                 log.push(r.label());
             }
+            Ok(false) => {}
             Err(e) => rep.failed.push((r.label(), e)),
         }
         p.inc_done(1);

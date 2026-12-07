@@ -5,7 +5,7 @@
 //!   no installed product or patch references (admin only).
 
 use crate::programs::{Program, Source};
-use crate::uninstall::{base_dirs, folder_stats, norm_name, norm_publisher};
+use crate::uninstall::{base_dirs, folder_stats_cancel, norm_name, norm_publisher};
 use crate::win::wide;
 use crate::{procs, safety, Progress};
 use rayon::prelude::*;
@@ -134,7 +134,12 @@ impl Matcher {
     /// True when some installed program or running process explains `dir`.
     fn explains(&self, dir: &Path) -> bool {
         let d = safety::norm(dir);
-        if self.install_dirs.iter().any(|i| *i == d || i.starts_with(&format!("{d}\\")) || d.starts_with(&format!("{i}\\"))) {
+        let related = |a: &str, b: &str| {
+            a == b
+                || (a.starts_with(b) && a.as_bytes().get(b.len()) == Some(&b'\\'))
+                || (b.starts_with(a) && b.as_bytes().get(a.len()) == Some(&b'\\'))
+        };
+        if self.install_dirs.iter().any(|i| related(i, &d)) {
             return true;
         }
         let name = dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
@@ -177,10 +182,13 @@ pub fn scan_folders(programs: &[Program], p: &Progress) -> Vec<Orphan> {
         candidates
             .into_par_iter()
             .filter_map(|path| {
+                if p.is_cancelled() {
+                    return None;
+                }
                 p.set_message(path.display().to_string());
-                let (size, modified) = folder_stats(&path);
+                let (size, modified) = folder_stats_cancel(&path, Some(p));
                 p.inc_done(1);
-                (modified <= cutoff && size > 0).then_some(Orphan { path, size, modified })
+                (!p.is_cancelled() && modified <= cutoff && size > 0).then_some(Orphan { path, size, modified })
             })
             .collect()
     });
@@ -210,7 +218,13 @@ fn read_prop(f: impl Fn(*mut u16, *mut u32) -> u32) -> Option<String> {
         let mut l = len + 1;
         match f(buf.as_mut_ptr(), &mut l) {
             ERROR_SUCCESS => return Some(from_buf(&buf)),
-            ERROR_MORE_DATA => len = l + 1,
+            ERROR_MORE_DATA => {
+                let next = l.max(len.saturating_mul(2));
+                if next > 65536 {
+                    return None;
+                }
+                len = next;
+            }
             _ => return None,
         }
     }

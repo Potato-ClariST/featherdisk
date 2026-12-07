@@ -1,14 +1,16 @@
 //! Scanning and cleaning junk categories. What the scan finds is exactly what
 //! the clean step deletes.
 
-use crate::delete::{self, remove_junk_file};
+use crate::delete::{self, remove_junk_file_norm};
 use crate::rules::{wildcard_match, Category, Target};
+use crate::walker::{io_pool, long_path_wide, short_path_wide, visit_dir_wide};
 use crate::{recycle, Progress};
 use rayon::prelude::*;
+use std::borrow::Borrow;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
-use std::time::{Duration, SystemTime};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 #[derive(Clone, Debug)]
 pub struct FoundFile {
@@ -39,54 +41,98 @@ impl CategoryScan {
     }
 }
 
-/// Newest of created / modified, so freshly extracted files with old
-/// timestamps still count as new.
-fn newest_time(meta: &fs::Metadata) -> SystemTime {
-    let m = meta.modified().unwrap_or(SystemTime::UNIX_EPOCH);
-    let c = meta.created().unwrap_or(SystemTime::UNIX_EPOCH);
-    m.max(c)
+fn cutoff_unix(min_age_hours: u64) -> Option<u64> {
+    if min_age_hours == 0 {
+        return None;
+    }
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).ok()?.as_secs();
+    Some(now.saturating_sub(min_age_hours * 3600))
 }
 
-fn old_enough(meta: &fs::Metadata, cutoff: Option<SystemTime>) -> bool {
-    cutoff.is_none_or(|c| newest_time(meta) <= c)
+#[derive(Default)]
+struct LocalOut {
+    files: Vec<FoundFile>,
+    dirs: Vec<PathBuf>,
+    bytes: u64,
 }
 
-fn cutoff(min_age_hours: u64) -> Option<SystemTime> {
-    (min_age_hours > 0).then(|| SystemTime::now() - Duration::from_secs(min_age_hours * 3600))
-}
-
-fn collect_dir(dir: &Path, cutoff: Option<SystemTime>, out: &mut CategoryScan, p: &Progress) {
-    let Ok(rd) = fs::read_dir(dir) else { return };
-    for entry in rd.flatten() {
-        if p.is_cancelled() {
+fn collect_dir_wide(dir_wide: &mut Vec<u16>, cutoff: Option<u64>, p: &Progress) -> LocalOut {
+    let mut out = LocalOut::default();
+    if p.is_cancelled() {
+        return out;
+    }
+    let mut subdirs: Vec<(Vec<u16>, u64)> = Vec::new();
+    let mut local_items = 0u64;
+    let res = visit_dir_wide(dir_wide, |e, dw| {
+        if e.link {
             return;
         }
-        let Ok(ft) = entry.file_type() else { continue };
-        // Never follow or delete symlinks / junctions.
-        if ft.is_symlink() {
-            continue;
+        let newest = e.modified.max(e.created);
+        if e.is_dir {
+            subdirs.push((e.name_wide.to_vec(), newest));
+        } else if cutoff.is_none_or(|c| newest <= c) {
+            out.bytes += e.size;
+            local_items += 1;
+            out.files.push(FoundFile { path: short_path_wide(dw, Some(e.name_wide)), size: e.size });
         }
-        let path = entry.path();
-        if ft.is_dir() {
-            collect_dir(&path, cutoff, out, p);
-            if entry.metadata().is_ok_and(|m| old_enough(&m, cutoff)) {
-                out.dirs.push(path);
-            }
-        } else if let Ok(meta) = entry.metadata() {
-            if old_enough(&meta, cutoff) {
-                let size = meta.len();
-                out.bytes += size;
-                p.add_items(1);
-                p.add_bytes(size);
-                out.files.push(FoundFile { path, size });
+    });
+    if res.is_err() {
+        return out;
+    }
+    if local_items > 0 {
+        p.add_items(local_items);
+        p.add_bytes(out.bytes);
+    }
+
+    if subdirs.len() == 1 {
+        let (sub, newest) = subdirs.pop().unwrap();
+        let orig = dir_wide.len();
+        if dir_wide.last() != Some(&(b'\\' as u16)) {
+            dir_wide.push(b'\\' as u16);
+        }
+        dir_wide.extend_from_slice(&sub);
+        let child_path = cutoff.is_none_or(|c| newest <= c).then(|| short_path_wide(dir_wide, None));
+        let child = collect_dir_wide(dir_wide, cutoff, p);
+        dir_wide.truncate(orig);
+        out.bytes += child.bytes;
+        out.files.extend(child.files);
+        out.dirs.extend(child.dirs);
+        if let Some(cp) = child_path {
+            out.dirs.push(cp);
+        }
+    } else if !subdirs.is_empty() {
+        let base = dir_wide.as_slice();
+        let children: Vec<(Option<PathBuf>, LocalOut)> = subdirs
+            .into_par_iter()
+            .map(|(sub, newest)| {
+                let mut child_wide = Vec::with_capacity(base.len() + 1 + sub.len());
+                child_wide.extend_from_slice(base);
+                if child_wide.last() != Some(&(b'\\' as u16)) {
+                    child_wide.push(b'\\' as u16);
+                }
+                child_wide.extend_from_slice(&sub);
+                let child_path = cutoff.is_none_or(|c| newest <= c).then(|| short_path_wide(&child_wide, None));
+                (child_path, collect_dir_wide(&mut child_wide, cutoff, p))
+            })
+            .collect();
+        for (child_path, child) in children {
+            out.bytes += child.bytes;
+            out.files.extend(child.files);
+            out.dirs.extend(child.dirs);
+            if let Some(cp) = child_path {
+                out.dirs.push(cp);
             }
         }
     }
+    out
 }
 
 pub fn scan_category(cat: &Category, elevated: bool, p: &Progress) -> CategoryScan {
     let mut out = CategoryScan { id: cat.id.clone(), ..Default::default() };
     for t in &cat.targets {
+        if p.is_cancelled() {
+            break;
+        }
         if t.needs_admin() && !elevated {
             out.skipped_admin = true;
             continue;
@@ -97,44 +143,50 @@ pub fn scan_category(cat: &Category, elevated: bool, p: &Progress) -> CategorySc
         match t {
             Target::DirContents { dir, min_age_hours, .. } => {
                 p.set_message(dir.display().to_string());
-                collect_dir(dir, cutoff(*min_age_hours), &mut out, p);
+                let mut w = long_path_wide(dir);
+                let sub = io_pool().install(|| collect_dir_wide(&mut w, cutoff_unix(*min_age_hours), p));
+                out.bytes += sub.bytes;
+                out.files.extend(sub.files);
+                out.dirs.extend(sub.dirs);
             }
             Target::Files { dir, pattern, min_age_hours, .. } => {
-                let cutoff = cutoff(*min_age_hours);
-                let Ok(rd) = fs::read_dir(dir) else { continue };
-                for e in rd.flatten() {
-                    let name = e.file_name().to_string_lossy().into_owned();
+                let cutoff = cutoff_unix(*min_age_hours);
+                let mut w = long_path_wide(dir);
+                let _ = visit_dir_wide(&mut w, |e, dw| {
+                    if e.is_dir || e.link {
+                        return;
+                    }
+                    let name = String::from_utf16_lossy(e.name_wide);
                     if !wildcard_match(pattern, &name) {
-                        continue;
+                        return;
                     }
-                    if let Ok(meta) = e.metadata() {
-                        if meta.is_file() && old_enough(&meta, cutoff) {
-                            out.bytes += meta.len();
-                            p.add_items(1);
-                            p.add_bytes(meta.len());
-                            out.files.push(FoundFile { path: e.path(), size: meta.len() });
-                        }
+                    if cutoff.is_none_or(|c| e.modified.max(e.created) <= c) {
+                        out.bytes += e.size;
+                        p.add_items(1);
+                        p.add_bytes(e.size);
+                        out.files.push(FoundFile { path: short_path_wide(dw, Some(e.name_wide)), size: e.size });
                     }
-                }
+                });
             }
             Target::File { path, .. } => {
                 if let Ok(meta) = fs::symlink_metadata(path) {
-                    if meta.is_file() {
-                        out.bytes += meta.len();
-                        out.files.push(FoundFile { path: path.clone(), size: meta.len() });
+                    if !meta.file_type().is_symlink() && meta.is_file() {
+                        let size = meta.len();
+                        out.bytes += size;
+                        p.add_items(1);
+                        p.add_bytes(size);
+                        out.files.push(FoundFile { path: path.clone(), size });
                     }
                 }
             }
             Target::RecycleBin => out.recycle = recycle::query(),
         }
     }
-    // collect_dir pushes children before parents, which is the order we need
-    // to remove now-empty folders.
     out
 }
 
 pub fn scan(cats: &[Category], elevated: bool, p: &Progress) -> Vec<CategoryScan> {
-    cats.par_iter().map(|c| scan_category(c, elevated, p)).collect()
+    io_pool().install(|| cats.par_iter().map(|c| scan_category(c, elevated, p)).collect())
 }
 
 #[derive(Debug, Default, Clone)]
@@ -145,34 +197,53 @@ pub struct CleanReport {
     pub failed: u64,
 }
 
-pub fn clean(scans: &[CategoryScan], p: &Progress) -> CleanReport {
-    let total: u64 = scans.iter().map(|s| s.files.len() as u64).sum();
+pub fn clean<S: Borrow<CategoryScan>>(scans: &[S], p: &Progress) -> CleanReport {
+    let total: u64 = scans.iter().map(|s| s.borrow().files.len() as u64).sum();
     p.set_total(total.max(1));
     let freed = AtomicU64::new(0);
     let deleted = AtomicU64::new(0);
     let failed = AtomicU64::new(0);
-    let log = std::sync::Mutex::new(Vec::new());
-    for s in scans {
-        s.files.par_iter().for_each(|f| {
-            if p.is_cancelled() {
-                return;
-            }
-            match remove_junk_file(&f.path, &s.roots) {
-                Ok(()) => {
-                    freed.fetch_add(f.size, Relaxed);
-                    deleted.fetch_add(1, Relaxed);
-                    if let Ok(mut l) = log.lock() {
-                        l.push(f.path.display().to_string());
+    let mut log_lines: Vec<String> = Vec::new();
+    for item in scans {
+        if p.is_cancelled() {
+            break;
+        }
+        let s = item.borrow();
+        let norm_roots: Vec<String> = s.roots.iter().map(|r| crate::safety::norm(r)).collect();
+        let cat_logs = s
+            .files
+            .par_iter()
+            .fold(Vec::new, |mut local, f| {
+                if p.is_cancelled() {
+                    return local;
+                }
+                match remove_junk_file_norm(&f.path, &norm_roots) {
+                    Ok(()) => {
+                        freed.fetch_add(f.size, Relaxed);
+                        deleted.fetch_add(1, Relaxed);
+                        local.push(f.path.display().to_string());
+                    }
+                    Err(_) => {
+                        failed.fetch_add(1, Relaxed);
                     }
                 }
-                Err(_) => {
-                    failed.fetch_add(1, Relaxed);
-                }
-            }
-            p.inc_done(1);
-        });
+                p.inc_done(1);
+                local
+            })
+            .reduce(Vec::new, |mut a, mut b| {
+                a.append(&mut b);
+                a
+            });
+        log_lines.extend(cat_logs);
+
+        if p.is_cancelled() {
+            break;
+        }
         for d in &s.dirs {
-            if crate::safety::junk_allowed(d, &s.roots) {
+            if p.is_cancelled() {
+                break;
+            }
+            if crate::safety::junk_allowed_norm(d, &norm_roots) {
                 let _ = fs::remove_dir(d); // only succeeds when empty
             }
         }
@@ -183,7 +254,7 @@ pub fn clean(scans: &[CategoryScan], p: &Progress) -> CleanReport {
             }
         }
     }
-    delete::log("junk", log.into_inner().unwrap_or_default().into_iter());
+    delete::log("junk", log_lines.into_iter());
     CleanReport { freed: freed.into_inner(), deleted: deleted.into_inner(), failed: failed.into_inner() }
 }
 
@@ -191,6 +262,7 @@ pub fn clean(scans: &[CategoryScan], p: &Progress) -> CleanReport {
 mod tests {
     use super::*;
     use crate::rules::{Group, Title};
+    use std::path::Path;
 
     fn category(dir: &Path) -> Category {
         Category {

@@ -11,7 +11,7 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use tdc_core::delete::{self, UserDeleteMode, UserDeleteReport};
 use tdc_core::drives::{self, DriveInfo};
-use tdc_core::scan::{DirNode, ScanMethod, ScanResult};
+use tdc_core::scan::{DirFiles, FxHashMap, ScanMethod, ScanResult, ScanTree};
 use tdc_core::{mft, walker};
 
 #[derive(Clone, PartialEq)]
@@ -45,6 +45,7 @@ pub struct AnalyzerPage {
     filter: String,
     selected: HashSet<PathBuf>,
     deleted: HashSet<PathBuf>,
+    dir_files: FxHashMap<u32, Option<DirFiles>>,
     pending: Option<Vec<(PathBuf, u64)>>,
     delete_task: Option<Task<(UserDeleteReport, u64)>>,
 }
@@ -66,6 +67,7 @@ impl AnalyzerPage {
             filter: String::new(),
             selected: HashSet::new(),
             deleted: HashSet::new(),
+            dir_files: FxHashMap::default(),
             pending: None,
             delete_task: None,
         }
@@ -93,6 +95,7 @@ impl AnalyzerPage {
         self.fallback = None;
         self.selected.clear();
         self.deleted.clear();
+        self.dir_files.clear();
         self.task = Some(Task::spawn(ctx, move |p| match target {
             Target::Drive(l) => {
                 let root = PathBuf::from(format!("{l}:\\"));
@@ -100,7 +103,10 @@ impl AnalyzerPage {
                     match mft::scan_volume(l, p) {
                         Ok(r) => Some((r, None)),
                         Err(_) if p.is_cancelled() => None,
-                        Err(e) => Some((walker::scan(&root, p), Some(e.to_string()))),
+                        Err(e) => {
+                            p.set_total(0);
+                            Some((walker::scan(&root, p), Some(e.to_string())))
+                        }
                     }
                 } else {
                     Some((walker::scan(&root, p), None))
@@ -250,7 +256,7 @@ impl AnalyzerPage {
         theme::card(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.label(RichText::new(r.root_path.display().to_string()).strong().size(16.0));
-                ui.label(RichText::new(util::size(r.root.size)).strong().size(16.0).color(ACCENT));
+                ui.label(RichText::new(util::size(r.total_size())).strong().size(16.0).color(ACCENT));
                 let (m, c) = match r.method {
                     ScanMethod::Mft => (sh.t("badge.mft"), ACCENT),
                     ScanMethod::Walker => (sh.t("badge.walker"), MUTED),
@@ -262,7 +268,7 @@ impl AnalyzerPage {
             });
             let line = sh
                 .t("analyzer.summary")
-                .replace("{files}", &util::num(r.root.file_count))
+                .replace("{files}", &util::num(r.total_files()))
                 .replace("{dirs}", &util::num(r.total_dirs))
                 .replace("{t}", &util::secs(r.elapsed));
             ui.label(RichText::new(line).color(MUTED));
@@ -276,44 +282,73 @@ impl AnalyzerPage {
         });
     }
 
-    fn tree_tab(&self, ui: &mut egui::Ui, sh: &Shared, actions: &mut Vec<Action>) {
-        let Some(r) = &self.result else { return };
+    fn tree_tab(&mut self, ui: &mut egui::Ui, sh: &Shared, actions: &mut Vec<Action>) {
+        let Self { result, deleted, dir_files, .. } = self;
+        let Some(r) = result.as_ref() else { return };
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-            self.children(ui, sh, &r.root, &r.root_path, 0, actions);
+            Self::children(ui, sh, &r.tree, 0, &r.root_path, 0, deleted, dir_files, actions);
         });
     }
 
-    fn children(&self, ui: &mut egui::Ui, sh: &Shared, node: &DirNode, path: &Path, depth: usize, actions: &mut Vec<Action>) {
+    #[allow(clippy::too_many_arguments)]
+    fn children(
+        ui: &mut egui::Ui,
+        sh: &Shared,
+        tree: &ScanTree,
+        dir_id: u32,
+        path: &Path,
+        depth: usize,
+        deleted: &HashSet<PathBuf>,
+        dir_files: &mut FxHashMap<u32, Option<DirFiles>>,
+        actions: &mut Vec<Action>,
+    ) {
+        let node = tree.dir(dir_id);
         let total = node.size.max(1) as f32;
-        for d in node.dirs.iter().take(MAX_ROWS) {
-            let p = path.join(&*d.name);
+        let child_range = tree.children(dir_id);
+        let child_len = child_range.len();
+        for c_id in child_range.take(MAX_ROWS) {
+            let c = tree.dir(c_id);
+            let c_name = tree.name(c_id);
+            let p = path.join(c_name);
             let id = ui.make_persistent_id(&p);
             egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, false)
                 .show_header(ui, |ui| {
-                    let icon = if d.error { "🔒" } else { "📁" };
-                    row(ui, sh, icon, &d.name, d.size, d.size as f32 / total, Some(d.file_count), &p, true, false, actions);
+                    let icon = if tree.error(c_id) { "🔒" } else { "📁" };
+                    row(ui, sh, icon, c_name, c.size, c.size as f32 / total, Some(c.file_count as u64), &p, true, false, actions);
                 })
-                .body(|ui| self.children(ui, sh, d, &p, depth + 1, actions));
+                .body(|ui| Self::children(ui, sh, tree, c_id, &p, depth + 1, deleted, dir_files, actions));
         }
-        if node.dirs.len() > MAX_ROWS {
-            let more = sh.t("tree.more_dirs").replace("{n}", &util::num((node.dirs.len() - MAX_ROWS) as u64));
+        if child_len > MAX_ROWS {
+            let more = sh.t("tree.more_dirs").replace("{n}", &util::num((child_len - MAX_ROWS) as u64));
             ui.label(RichText::new(more).small().color(MUTED));
         }
-        let pad = ui.spacing().icon_width + ui.spacing().item_spacing.x;
-        for f in node.files.iter().take(MAX_ROWS) {
-            let p = path.join(&*f.name);
-            let gone = self.deleted.contains(&p);
-            ui.horizontal(|ui| {
-                ui.add_space(pad);
-                row(ui, sh, "📄", &f.name, f.size, f.size as f32 / total, None, &p, false, gone, actions);
-            });
-        }
-        if node.other_files > 0 {
-            ui.horizontal(|ui| {
-                ui.add_space(pad);
-                let label = sh.t("tree.small_files").replace("{n}", &util::num(node.other_files));
-                row(ui, sh, "…", &label, node.other_size, node.other_size as f32 / total, None, path, true, false, &mut Vec::new());
-            });
+        if node.own_files > 0 {
+            let pad = ui.spacing().icon_width + ui.spacing().item_spacing.x;
+            let cached = dir_files.entry(dir_id).or_insert_with(|| walker::list_dir_files(path).ok());
+            if let Some(df) = cached {
+                for f in df.files.iter().take(MAX_ROWS) {
+                    let p = path.join(&*f.name);
+                    let gone = deleted.contains(&p);
+                    ui.horizontal(|ui| {
+                        ui.add_space(pad);
+                        row(ui, sh, "📄", &f.name, f.size, f.size as f32 / total, None, &p, false, gone, actions);
+                    });
+                }
+                if df.other_files > 0 {
+                    ui.horizontal(|ui| {
+                        ui.add_space(pad);
+                        let label = sh.t("tree.small_files").replace("{n}", &util::num(df.other_files));
+                        row(ui, sh, "…", &label, df.other_size, df.other_size as f32 / total, None, path, true, false, &mut Vec::new());
+                    });
+                }
+            } else {
+                let own_sz = tree.own_size(dir_id);
+                ui.horizontal(|ui| {
+                    ui.add_space(pad);
+                    let label = sh.t("tree.small_files").replace("{n}", &util::num(node.own_files as u64));
+                    row(ui, sh, "…", &label, own_sz, own_sz as f32 / total, None, path, true, false, &mut Vec::new());
+                });
+            }
         }
     }
 
@@ -421,7 +456,7 @@ impl AnalyzerPage {
 
     fn types_tab(&self, ui: &mut egui::Ui, sh: &Shared) {
         let Some(r) = &self.result else { return };
-        let total = r.root.size.max(1) as f32;
+        let total = r.total_size().max(1) as f32;
         TableBuilder::new(ui)
             .striped(true)
             .auto_shrink([false, false])

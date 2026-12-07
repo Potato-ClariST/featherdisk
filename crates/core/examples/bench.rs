@@ -15,21 +15,23 @@ fn main() {
 
     match mft::scan_volume(letter, &Progress::new()) {
         Ok(r) => println!(
-            "MFT    : {:>6.2}s  {:.1} GB  {} files  {} dirs",
+            "MFT    : {:>6.2}s  {:.1} GB  {} files  {} dirs  ({:.1} MB tree)",
             r.elapsed.as_secs_f64(),
-            gb(r.root.size),
-            r.root.file_count,
-            r.total_dirs
+            gb(r.total_size()),
+            r.total_files(),
+            r.total_dirs,
+            r.tree.mem_bytes() as f64 / (1024.0 * 1024.0)
         ),
         Err(e) => println!("MFT    : failed: {e}"),
     }
     let r = walker::scan(&PathBuf::from(format!("{letter}:\\")), &Progress::new());
     println!(
-        "Walker : {:>6.2}s  {:.1} GB  {} files  {} dirs  ({} unreadable)",
+        "Walker : {:>6.2}s  {:.1} GB  {} files  {} dirs  ({} unreadable, {:.1} MB tree)",
         r.elapsed.as_secs_f64(),
-        gb(r.root.size),
-        r.root.file_count,
+        gb(r.total_size()),
+        r.total_files(),
         r.total_dirs,
-        r.errors
+        r.errors,
+        r.tree.mem_bytes() as f64 / (1024.0 * 1024.0)
     );
 }

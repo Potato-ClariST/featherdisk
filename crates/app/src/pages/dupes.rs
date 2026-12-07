@@ -77,6 +77,13 @@ impl DupesPage {
         }
     }
 
+    fn selection_stats(&self) -> (usize, u64) {
+        self.groups.iter().zip(&self.sel).fold((0usize, 0u64), |acc, (g, s)| {
+            let count = g.files.iter().zip(s).filter(|(f, &on)| on && !self.deleted.contains(&f.path)).count();
+            (acc.0 + count, acc.1 + count as u64 * g.size)
+        })
+    }
+
     fn selection(&self) -> Vec<(PathBuf, u64)> {
         self.groups
             .iter()
@@ -184,8 +191,7 @@ impl DupesPage {
 
     fn results(&mut self, ui: &mut egui::Ui, sh: &mut Shared) {
         let wasted: u64 = self.groups.iter().map(|g| g.wasted()).sum();
-        let selection = self.selection();
-        let sel_bytes: u64 = selection.iter().map(|x| x.1).sum();
+        let (sel_count, sel_bytes) = self.selection_stats();
         theme::card(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.vertical(|ui| {
@@ -201,10 +207,10 @@ impl DupesPage {
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     let label = sh
                         .t("btn.delete_selected")
-                        .replace("{n}", &selection.len().to_string())
+                        .replace("{n}", &sel_count.to_string())
                         .replace("{size}", &util::size(sel_bytes));
-                    if theme::danger(ui, &label, !selection.is_empty() && !self.busy()).clicked() {
-                        self.confirm = Some(selection.clone());
+                    if theme::danger(ui, &label, sel_count > 0 && !self.busy()).clicked() {
+                        self.confirm = Some(self.selection());
                     }
                     if ui.button(sh.t("btn.none")).clicked() {
                         for s in &mut self.sel {
@@ -258,7 +264,10 @@ impl DupesPage {
                             ui.horizontal(|ui| {
                                 let mut on = sel[fi];
                                 if ui.add_enabled(!gone, egui::Checkbox::without_text(&mut on)).changed() {
-                                    let others_all = sel.iter().enumerate().all(|(j, &x)| j == fi || x);
+                                    let others_all = sel
+                                        .iter()
+                                        .enumerate()
+                                        .all(|(j, &x)| j == fi || x || self.deleted.contains(&g.files[j].path));
                                     if on && others_all {
                                         keep_one = true;
                                     } else {

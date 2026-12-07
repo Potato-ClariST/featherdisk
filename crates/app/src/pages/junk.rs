@@ -10,6 +10,7 @@ use crate::util;
 use eframe::egui::{self, Align, Layout, RichText};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
+use std::sync::Arc;
 use tdc_core::delete::{self, UserDeleteMode};
 use tdc_core::drives::{self, DriveInfo};
 use tdc_core::junk::{self, CategoryScan, CleanReport};
@@ -22,7 +23,7 @@ type ScanOut = (Vec<Category>, Vec<CategoryScan>);
 pub struct JunkPage {
     groups: Vec<Group>,
     cats: Vec<Category>,
-    results: HashMap<String, CategoryScan>,
+    results: HashMap<String, Arc<CategoryScan>>,
     scan: Option<Task<ScanOut>>,
     clean: Option<Task<CleanReport>>,
     confirm: bool,
@@ -115,7 +116,7 @@ impl JunkPage {
             match r {
                 Ok((cats, scans)) => {
                     self.cats = cats;
-                    self.results = scans.into_iter().map(|s| (s.id.clone(), s)).collect();
+                    self.results = scans.into_iter().map(|s| (s.id.clone(), Arc::new(s))).collect();
                 }
                 Err(_) => {
                     let m = sh.t("err.crash");
@@ -178,7 +179,7 @@ impl JunkPage {
         self.cats
             .iter()
             .filter(|c| Self::is_selected(c, sh))
-            .filter_map(|c| self.results.get(&c.id))
+            .filter_map(|c| self.results.get(&c.id).map(Arc::as_ref))
             .collect()
     }
 
@@ -259,7 +260,12 @@ impl JunkPage {
         }
         match confirm_dialog(ctx, sh, sh.t("junk.confirm.title"), &body, sh.t("btn.clean"), true) {
             Some(true) => {
-                let owned: Vec<CategoryScan> = self.selected_scans(sh).into_iter().cloned().collect();
+                let owned: Vec<Arc<CategoryScan>> = self
+                    .cats
+                    .iter()
+                    .filter(|c| Self::is_selected(c, sh))
+                    .filter_map(|c| self.results.get(&c.id).cloned())
+                    .collect();
                 let lo: Vec<(PathBuf, u64)> = self.selected_leftovers(sh).iter().map(|f| (f.path.clone(), f.size)).collect();
                 self.confirm = false;
                 self.report = None;
@@ -482,6 +488,14 @@ impl JunkPage {
                 let text = sh.t("junk.cleaning").to_string();
                 if progress_row(ui, sh, task.progress.fraction(), &text) {
                     task.progress.cancel();
+                }
+                return;
+            }
+            if let Some(task) = &self.lo_scan {
+                let p = &task.progress;
+                let text = sh.t("lo.scanning").replace("{n}", &util::num(p.items()));
+                if progress_row(ui, sh, None, &text) {
+                    p.cancel();
                 }
                 return;
             }

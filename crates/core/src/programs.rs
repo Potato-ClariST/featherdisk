@@ -169,10 +169,28 @@ pub fn pretty_package_name(name: &str) -> String {
 }
 
 fn xml_tag<'a>(xml: &'a str, tag: &str) -> Option<&'a str> {
-    let open = format!("<{tag}>");
-    let start = xml.find(&open)? + open.len();
-    let end = xml[start..].find(&format!("</{tag}>"))?;
-    Some(xml[start..start + end].trim())
+    let tb = tag.as_bytes();
+    let xb = xml.as_bytes();
+    let mut pos = 0;
+    while let Some(rel) = xml[pos..].find(tag) {
+        let s = pos + rel;
+        let e = s + tb.len();
+        if s > 0 && xb[s - 1] == b'<' && xb.get(e) == Some(&b'>') {
+            let content_start = e + 1;
+            let mut cpos = content_start;
+            while let Some(crel) = xml[cpos..].find(tag) {
+                let cs = cpos + crel;
+                let ce = cs + tb.len();
+                if cs >= 2 && xb[cs - 2] == b'<' && xb[cs - 1] == b'/' && xb.get(ce) == Some(&b'>') {
+                    return Some(xml[content_start..cs - 2].trim());
+                }
+                cpos = ce;
+            }
+            return None;
+        }
+        pos = e;
+    }
+    None
 }
 
 struct Manifest {
@@ -224,44 +242,47 @@ pub fn list_store() -> Vec<Program> {
         serde_json::Value::Array(a) => a,
         other => vec![other],
     };
-    items
-        .iter()
-        .filter(|p| p["NonRemovable"] != true && p["IsFramework"] != true && json_str(p, "Sig") != "System")
-        .filter_map(|p| {
-            let full = json_str(p, "PackageFullName");
-            let publisher_dn = json_str(p, "Publisher");
-            let publisher = publisher_dn
-                .split(',')
-                .find_map(|part| part.trim().strip_prefix("CN="))
-                .unwrap_or(&publisher_dn)
-                .trim_matches('"')
-                .to_string();
-            // "Microsoft Windows" signs parts of the OS itself.
-            if publisher == "Microsoft Windows" {
-                return None;
-            }
-            let install = PathBuf::from(json_str(p, "InstallLocation"));
-            let m = manifest_info(&install);
-            if m.framework {
-                return None;
-            }
-            Some(Program {
-                id: format!("appx|{full}"),
-                name: m.name.unwrap_or_else(|| pretty_package_name(&json_str(p, "Name"))),
-                builtin: publisher.starts_with("Microsoft Corporation"),
-                publisher: m.publisher.unwrap_or(publisher),
-                version: json_str(p, "Version"),
-                install_location: Some(install).filter(|p| !p.as_os_str().is_empty()),
-                location_guessed: false,
-                install_date: None,
-                size: 0,
-                uninstall: None,
-                quiet_uninstall: None,
-                msi_code: None,
-                source: Source::Store { full_name: full, family: json_str(p, "PackageFamilyName") },
+    use rayon::prelude::*;
+    crate::walker::cpu_pool().install(|| {
+        items
+            .par_iter()
+            .filter(|p| p["NonRemovable"] != true && p["IsFramework"] != true && json_str(p, "Sig") != "System")
+            .filter_map(|p| {
+                let full = json_str(p, "PackageFullName");
+                let publisher_dn = json_str(p, "Publisher");
+                let publisher = publisher_dn
+                    .split(',')
+                    .find_map(|part| part.trim().strip_prefix("CN="))
+                    .unwrap_or(&publisher_dn)
+                    .trim_matches('"')
+                    .to_string();
+                // "Microsoft Windows" signs parts of the OS itself.
+                if publisher == "Microsoft Windows" {
+                    return None;
+                }
+                let install = PathBuf::from(json_str(p, "InstallLocation"));
+                let m = manifest_info(&install);
+                if m.framework {
+                    return None;
+                }
+                Some(Program {
+                    id: format!("appx|{full}"),
+                    name: m.name.unwrap_or_else(|| pretty_package_name(&json_str(p, "Name"))),
+                    builtin: publisher.starts_with("Microsoft Corporation"),
+                    publisher: m.publisher.unwrap_or(publisher),
+                    version: json_str(p, "Version"),
+                    install_location: Some(install).filter(|p| !p.as_os_str().is_empty()),
+                    location_guessed: false,
+                    install_date: None,
+                    size: 0,
+                    uninstall: None,
+                    quiet_uninstall: None,
+                    msi_code: None,
+                    source: Source::Store { full_name: full, family: json_str(p, "PackageFamilyName") },
+                })
             })
-        })
-        .collect()
+            .collect()
+    })
 }
 
 pub fn list_all() -> Vec<Program> {

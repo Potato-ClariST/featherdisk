@@ -1,5 +1,6 @@
 //! Guard rails: every delete goes through these checks.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
@@ -10,13 +11,73 @@ struct Env {
     /// Folders that may hold user files but must never be deleted themselves.
     roots: Vec<String>,
     program_data: String,
+    /// Folders in Program Files / ProgramData / AppData shared by many programs.
+    shared_uninstall: HashSet<String>,
 }
 
-/// Lowercase, backslashes, no `\\?\` prefix, no trailing backslash.
+/// Lowercase, backslashes, no `\\?\` prefix, collapsed separators, resolved `.` / `..`, no trailing backslash.
 pub fn norm(p: &Path) -> String {
-    let s = p.to_string_lossy().replace('/', "\\");
-    let s = s.strip_prefix(r"\\?\").unwrap_or(&s);
-    s.trim_end_matches('\\').to_lowercase()
+    let raw = p.to_string_lossy();
+    let replaced;
+    let mut s = if raw.contains('/') {
+        replaced = raw.replace('/', "\\");
+        replaced.as_str()
+    } else {
+        raw.as_ref()
+    };
+    let mut unc = false;
+    if let Some(rest) = s.strip_prefix(r"\\?\UNC\").or_else(|| s.strip_prefix(r"\\?\unc\")) {
+        s = rest;
+        unc = true;
+    } else if let Some(rest) = s.strip_prefix(r"\\?\") {
+        s = rest;
+    } else if let Some(rest) = s.strip_prefix(r"\\") {
+        s = rest;
+        unc = true;
+    }
+
+    let mut stack: Vec<&str> = Vec::new();
+    let mut min_len = 0usize;
+    let mut first = true;
+    for comp in s.split('\\') {
+        if comp.is_empty() || comp == "." {
+            continue;
+        }
+        if comp == ".." {
+            if stack.len() > min_len {
+                stack.pop();
+            } else if !unc && min_len == 0 {
+                stack.push("..");
+            }
+            continue;
+        }
+        if first {
+            first = false;
+            if unc {
+                // Keep \\server\share anchored once two components exist.
+                min_len = 2;
+            } else if comp.len() == 2 && comp.as_bytes()[1] == b':' {
+                min_len = 1;
+            }
+        }
+        stack.push(comp);
+    }
+
+    let mut out = String::with_capacity(s.len() + if unc { 2 } else { 0 });
+    if unc {
+        out.push_str(r"\\");
+    }
+    for (i, comp) in stack.iter().enumerate() {
+        if i > 0 {
+            out.push('\\');
+        }
+        for c in comp.chars() {
+            for lc in c.to_lowercase() {
+                out.push(lc);
+            }
+        }
+    }
+    out
 }
 
 fn env_norm(var: &str) -> Option<String> {
@@ -51,7 +112,32 @@ fn env() -> &'static Env {
             }
         }
         let program_data = env_norm("ProgramData").unwrap_or_else(|| r"c:\programdata".into());
-        Env { windir, hard, roots, program_data }
+
+        let mut shared_uninstall = HashSet::new();
+        for var in ["ProgramFiles", "ProgramFiles(x86)", "ProgramW6432"] {
+            if let Some(pf) = env_norm(var) {
+                shared_uninstall.insert(pf.clone());
+                for d in [
+                    "common files", "windowsapps", "microsoft", "windows defender", "windows nt", "internet explorer",
+                    "microsoft.net", "dotnet", "reference assemblies", "windows kits", "msbuild", "microsoft sdks",
+                    "windows mail", "windows media player", "windows photo viewer", "windows sidebar",
+                    "windowspowershell", "modifiablewindowsapps", "uninstall information",
+                ] {
+                    shared_uninstall.insert(format!("{pf}\\{d}"));
+                }
+            }
+        }
+        shared_uninstall.insert(format!("{program_data}\\microsoft"));
+        shared_uninstall.insert(format!("{program_data}\\package cache"));
+        for var in ["APPDATA", "LOCALAPPDATA"] {
+            if let Some(a) = env_norm(var) {
+                for d in ["microsoft", "packages", "programs", "temp"] {
+                    shared_uninstall.insert(format!("{a}\\{d}"));
+                }
+            }
+        }
+
+        Env { windir, hard, roots, program_data, shared_uninstall }
     })
 }
 
@@ -64,20 +150,31 @@ fn depth(n: &str) -> usize {
     n.split('\\').filter(|s| !s.is_empty()).count().saturating_sub(1)
 }
 
-/// True for paths that must never be deleted by anything.
-pub fn is_hard_protected(path: &Path) -> bool {
-    let n = norm(path);
-    if depth(&n) < 2 || !path.is_absolute() {
+fn is_hard_protected_norm(n: &str, is_abs: bool) -> bool {
+    if depth(n) < 2 || !is_abs {
         return true;
     }
     let e = env();
-    e.hard.iter().any(|h| inside(&n, h)) || e.roots.iter().any(|r| &n == r)
+    e.hard.iter().any(|h| inside(n, h)) || e.roots.iter().any(|r| n == r)
+}
+
+/// True for paths that must never be deleted by anything.
+pub fn is_hard_protected(path: &Path) -> bool {
+    let n = norm(path);
+    is_hard_protected_norm(&n, path.is_absolute())
+}
+
+/// Junk files may only be deleted strictly inside one of their rule's pre-normalised roots.
+pub fn junk_allowed_norm(path: &Path, norm_roots: &[String]) -> bool {
+    let n = norm(path);
+    !is_hard_protected_norm(&n, path.is_absolute())
+        && norm_roots.iter().any(|r| n != *r && inside(&n, r))
 }
 
 /// Junk files may only be deleted strictly inside one of their rule's roots.
 pub fn junk_allowed(path: &Path, roots: &[PathBuf]) -> bool {
     let n = norm(path);
-    !is_hard_protected(path)
+    !is_hard_protected_norm(&n, path.is_absolute())
         && roots.iter().any(|r| {
             let r = norm(r);
             n != r && inside(&n, &r)
@@ -139,6 +236,20 @@ mod tests {
         assert!(user_delete_allowed(Path::new(r"C:\pagefile.sys")).is_err());
         assert!(user_delete_allowed(Path::new(r"D:\Movies\big.mkv")).is_ok());
     }
+
+    #[test]
+    fn norm_prevents_traversal_and_normalizes_unc() {
+        let root = PathBuf::from(r"C:\Users\x\AppData\Local\Temp");
+        assert!(!junk_allowed(
+            Path::new(r"C:\Users\x\AppData\Local\Temp\..\..\..\..\..\Windows\System32\cmd.exe"),
+            &[root.clone()]
+        ));
+        assert!(is_hard_protected(Path::new(r"C:\Users\x\..\..\Windows\System32\cmd.exe")));
+        assert_eq!(norm(Path::new(r"C:\Users\x\..\Windows")), r"c:\users\windows");
+        assert_eq!(norm(Path::new(r"C:\a\\b/./c\..\d\")), r"c:\a\b\d");
+        assert_eq!(norm(Path::new(r"\\?\UNC\Server\Share\Folder\..\File.txt")), r"\\server\share\file.txt");
+        assert_eq!(norm(Path::new(r"C:\..\..\Windows")), r"c:\windows");
+    }
 }
 
 /// Leftovers of a removed program may be deleted inside Program Files,
@@ -153,41 +264,20 @@ pub fn uninstall_allowed(path: &Path) -> bool {
     if inside(&n, &e.windir) || e.roots.iter().any(|r| *r == n) || n == e.program_data {
         return false;
     }
-    let mut shared: Vec<String> = Vec::new();
-    for var in ["ProgramFiles", "ProgramFiles(x86)", "ProgramW6432"] {
-        if let Some(pf) = env_norm(var) {
-            if n == pf {
-                return false;
-            }
-            for d in [
-                "common files", "windowsapps", "microsoft", "windows defender", "windows nt", "internet explorer",
-                "microsoft.net", "dotnet", "reference assemblies", "windows kits", "msbuild", "microsoft sdks",
-                "windows mail", "windows media player", "windows photo viewer", "windows sidebar",
-                "windowspowershell", "modifiablewindowsapps", "uninstall information",
-            ] {
-                shared.push(format!("{pf}\\{d}"));
-            }
-        }
-    }
-    shared.push(format!("{}\\microsoft", e.program_data));
-    shared.push(format!("{}\\package cache", e.program_data));
-    for var in ["APPDATA", "LOCALAPPDATA"] {
-        if let Some(a) = env_norm(var) {
-            for d in ["microsoft", "packages", "programs", "temp"] {
-                shared.push(format!("{a}\\{d}"));
-            }
-        }
-    }
-    !shared.contains(&n)
+    !e.shared_uninstall.contains(&n)
 }
 
-/// Windows / Program Files and friends: skipped when hunting duplicates.
-pub fn is_system_dir(path: &Path) -> bool {
-    let n = norm(path);
+/// Windows / Program Files and friends (pre-normalised): skipped when hunting duplicates.
+pub fn is_system_dir_norm(n: &str) -> bool {
     let e = env();
-    if inside(&n, &e.windir) || e.hard.iter().any(|h| inside(&n, h)) {
+    if inside(n, &e.windir) || e.hard.iter().any(|h| inside(n, h)) {
         return true;
     }
     let name = n.rsplit('\\').next().unwrap_or("");
     name == "$recycle.bin" || name == "system volume information"
+}
+
+/// Windows / Program Files and friends: skipped when hunting duplicates.
+pub fn is_system_dir(path: &Path) -> bool {
+    is_system_dir_norm(&norm(path))
 }

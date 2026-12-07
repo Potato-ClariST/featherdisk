@@ -69,6 +69,9 @@ pub struct UninstallPage {
     filter: String,
     show: Show,
     sort: Sort,
+    programs_gen: u64,
+    cached_key: (String, Show, Sort, u64),
+    cached_idx: Vec<usize>,
     selected: HashSet<String>,
     job: Option<Job>,
     orphan_scan: Option<Task<(Vec<Orphan>, Vec<Orphan>)>>,
@@ -90,6 +93,9 @@ impl Default for UninstallPage {
             filter: String::new(),
             show: Show::All,
             sort: Sort::Name,
+            programs_gen: 0,
+            cached_key: (String::new(), Show::All, Sort::Name, u64::MAX),
+            cached_idx: Vec::new(),
             selected: HashSet::new(),
             job: None,
             orphan_scan: None,
@@ -148,6 +154,7 @@ impl UninstallPage {
                     let ids: HashSet<&String> = v.iter().map(|p| &p.id).collect();
                     self.selected.retain(|id| ids.contains(id));
                     self.programs = v;
+                    self.programs_gen += 1;
                     self.loaded = true;
                 }
                 Err(_) => {
@@ -193,6 +200,7 @@ impl UninstallPage {
                         })
                         .collect();
                     self.programs = installed;
+                    self.programs_gen += 1;
                 }
                 job.stage = Stage::Review;
             }
@@ -236,24 +244,38 @@ impl UninstallPage {
         self.orphan_confirm_dialog(ui.ctx(), sh);
     }
 
-    fn visible(&self) -> Vec<&Program> {
+    fn ensure_visible(&mut self) {
+        if self.cached_key.0 == self.filter
+            && self.cached_key.1 == self.show
+            && self.cached_key.2 == self.sort
+            && self.cached_key.3 == self.programs_gen
+        {
+            return;
+        }
         let needle = self.filter.to_lowercase();
-        let mut v: Vec<&Program> = self
+        let mut idx: Vec<usize> = self
             .programs
             .iter()
-            .filter(|p| match self.show {
+            .enumerate()
+            .filter(|(_, p)| match self.show {
                 Show::All => true,
                 Show::Desktop => !p.is_store(),
                 Show::Store => p.is_store(),
             })
-            .filter(|p| needle.is_empty() || p.name.to_lowercase().contains(&needle) || p.publisher.to_lowercase().contains(&needle))
+            .filter(|(_, p)| {
+                needle.is_empty()
+                    || p.name.to_lowercase().contains(&needle)
+                    || p.publisher.to_lowercase().contains(&needle)
+            })
+            .map(|(i, _)| i)
             .collect();
         match self.sort {
             Sort::Name => {}
-            Sort::Size => v.sort_by(|a, b| b.size.cmp(&a.size)),
-            Sort::Date => v.sort_by(|a, b| b.install_date.cmp(&a.install_date)),
+            Sort::Size => idx.sort_by(|&a, &b| self.programs[b].size.cmp(&self.programs[a].size)),
+            Sort::Date => idx.sort_by(|&a, &b| self.programs[b].install_date.cmp(&self.programs[a].install_date)),
         }
-        v
+        self.cached_idx = idx;
+        self.cached_key = (self.filter.clone(), self.show, self.sort, self.programs_gen);
     }
 
     fn installed_tab(&mut self, ui: &mut egui::Ui, sh: &mut Shared) {
@@ -306,7 +328,9 @@ impl UninstallPage {
                 }
             });
             ui.add_space(4.0);
-            let rows: Vec<Program> = self.visible().into_iter().cloned().collect();
+            self.ensure_visible();
+            let programs = &self.programs;
+            let cached_idx = &self.cached_idx;
             let selected = &mut self.selected;
             TableBuilder::new(ui)
                 .striped(true)
@@ -328,8 +352,8 @@ impl UninstallPage {
                     }
                 })
                 .body(|body| {
-                    body.rows(26.0, rows.len(), |mut row| {
-                        let p = &rows[row.index()];
+                    body.rows(26.0, cached_idx.len(), |mut row| {
+                        let p = &programs[cached_idx[row.index()]];
                         row.col(|ui| {
                             let mut on = selected.contains(&p.id);
                             if ui.add(egui::Checkbox::without_text(&mut on)).changed() {
