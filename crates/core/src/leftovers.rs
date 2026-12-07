@@ -28,6 +28,23 @@ pub struct Leftover {
     /// Unix seconds.
     pub modified: u64,
     pub kind: Kind,
+    /// Inside a OneDrive folder: deleting it also deletes the cloud copy.
+    pub onedrive: bool,
+}
+
+/// OneDrive roots from the environment (personal and work / school).
+fn onedrive_roots() -> Vec<String> {
+    ["OneDrive", "OneDriveConsumer", "OneDriveCommercial"]
+        .iter()
+        .filter_map(std::env::var_os)
+        .map(|v| safety::norm(std::path::Path::new(&v)))
+        .collect()
+}
+
+/// A folder is a OneDrive folder when it is one of the configured roots or
+/// is named like one ("OneDrive", "OneDrive - Company").
+fn is_onedrive_dir(path: &str, name: &str, roots: &[String]) -> bool {
+    name.to_lowercase().starts_with("onedrive") || roots.iter().any(|r| *r == safety::norm(&short_path(path)))
 }
 
 /// Folder names never searched: system, app data, game libraries and
@@ -96,7 +113,14 @@ fn skip_dir(name: &str) -> bool {
     SKIP_DIRS.contains(&lower.as_str())
 }
 
-fn walk(dir: String, in_downloads: bool, p: &Progress) -> Vec<Leftover> {
+/// Where we are while walking.
+#[derive(Clone, Copy, Default)]
+struct Flags {
+    downloads: bool,
+    onedrive: bool,
+}
+
+fn walk(dir: String, flags: Flags, od_roots: &[String], p: &Progress) -> Vec<Leftover> {
     if p.is_cancelled() || safety::is_system_dir(&short_path(&dir)) {
         return Vec::new();
     }
@@ -106,29 +130,42 @@ fn walk(dir: String, in_downloads: bool, p: &Progress) -> Vec<Leftover> {
     for e in entries {
         if e.is_dir {
             if !e.link && !skip_dir(&e.name) {
-                let dl = in_downloads || e.name.eq_ignore_ascii_case("downloads");
-                subdirs.push((join(&dir, &e.name), dl));
+                let path = join(&dir, &e.name);
+                let child = Flags {
+                    downloads: flags.downloads || e.name.eq_ignore_ascii_case("downloads"),
+                    onedrive: flags.onedrive || is_onedrive_dir(&path, &e.name, od_roots),
+                };
+                subdirs.push((path, child));
             }
         } else if !e.link && !e.cloud && e.size >= MIN_SIZE {
             p.add_items(1);
-            if let Some(kind) = classify(&e.name, in_downloads) {
+            if let Some(kind) = classify(&e.name, flags.downloads) {
                 p.add_bytes(e.size);
-                out.push(Leftover { path: short_path(&join(&dir, &e.name)), size: e.size, modified: e.modified, kind });
+                out.push(Leftover {
+                    path: short_path(&join(&dir, &e.name)),
+                    size: e.size,
+                    modified: e.modified,
+                    kind,
+                    onedrive: flags.onedrive,
+                });
             }
         }
     }
     if p.items() % 64 == 0 {
         p.set_message(short_path(&dir).display().to_string());
     }
-    let nested: Vec<Leftover> = subdirs.into_par_iter().flat_map_iter(|(d, dl)| walk(d, dl, p)).collect();
+    let nested: Vec<Leftover> =
+        subdirs.into_par_iter().flat_map_iter(|(d, f)| walk(d, f, od_roots, p)).collect();
     out.extend(nested);
     out
 }
 
 /// Search the given roots (usually every fixed drive, e.g. `C:\`).
 pub fn scan(roots: &[PathBuf], p: &Progress) -> Vec<Leftover> {
-    let mut all: Vec<Leftover> =
-        io_pool().install(|| roots.par_iter().flat_map_iter(|r| walk(long_path(r), false, p)).collect());
+    let od = onedrive_roots();
+    let mut all: Vec<Leftover> = io_pool().install(|| {
+        roots.par_iter().flat_map_iter(|r| walk(long_path(r), Flags::default(), &od, p)).collect()
+    });
     all.sort_by(|a, b| b.size.cmp(&a.size));
     all
 }
@@ -166,10 +203,14 @@ mod tests {
         fs::write(d.path().join("tiny.zip"), b"x").unwrap();
         fs::write(d.path().join("node_modules/pkg/x.tgz"), &big).unwrap();
         fs::write(d.path().join("Games/steamapps/data.zip"), &big).unwrap();
+        fs::create_dir_all(d.path().join("OneDrive - Contoso/Docs")).unwrap();
+        fs::write(d.path().join("OneDrive - Contoso/Docs/shared.zip"), &big).unwrap();
         let found = scan(&[d.path().to_path_buf()], &Progress::new());
         let mut names: Vec<_> =
             found.iter().map(|f| f.path.file_name().unwrap().to_string_lossy().into_owned()).collect();
         names.sort();
-        assert_eq!(names, ["backup.zip", "tool.exe"]);
+        assert_eq!(names, ["backup.zip", "shared.zip", "tool.exe"]);
+        let od: Vec<_> = found.iter().filter(|f| f.onedrive).map(|f| f.path.file_name().unwrap()).collect();
+        assert_eq!(od, ["shared.zip"]);
     }
 }

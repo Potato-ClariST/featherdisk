@@ -123,6 +123,14 @@ pub fn t(lang: Lang, key: &str) -> &'static str {
         "lo.disk_image.desc" => (".iso / .img 光碟或者磁碟映像檔", ".iso / .img disc and disk images"),
         "lo.review" => ("🔍 檢視", "🔍 Review"),
         "lo.unticked" => ("已剔走 {n} 個檔案", "{n} files unticked"),
+        "lo.onedrive_note" => (
+            "☁ {n} 個喺 OneDrive，預設唔剔（刪除會同步刪埋雲端）",
+            "☁ {n} in OneDrive, unticked by default (deleting also removes the cloud copy)",
+        ),
+        "lo.onedrive_tip" => (
+            "OneDrive 資料夾入面嘅檔案：刪除後 OneDrive 會同步刪除雲端副本（會先入 OneDrive 網上嘅資源回收筒）。",
+            "File in a OneDrive folder: deleting it also deletes the cloud copy (it goes to the OneDrive online recycle bin first).",
+        ),
         "lo.scanning" => ("搜尋所有磁碟中… 已檢查 {n} 個檔案", "Searching all drives… {n} files checked"),
         "lo.review.summary" => ("已選 {n} / {total} 個檔案 · {size}", "{n} of {total} files selected · {size}"),
         "lo.confirm.recycle" => (

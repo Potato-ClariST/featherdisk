@@ -36,6 +36,9 @@ pub struct JunkPage {
     lo_scanned: bool,
     /// Files the user unticked in the review window.
     lo_excluded: HashSet<PathBuf>,
+    /// Every file shown so far, so OneDrive files are unticked only the first
+    /// time they appear (a later tick by the user sticks across rescans).
+    lo_seen: HashSet<PathBuf>,
     review: Option<Kind>,
 }
 
@@ -72,6 +75,7 @@ impl JunkPage {
             lo_files: Vec::new(),
             lo_scanned: false,
             lo_excluded: HashSet::new(),
+            lo_seen: HashSet::new(),
             review: None,
         }
     }
@@ -127,6 +131,13 @@ impl JunkPage {
                     self.lo_scanned = true;
                     let present: HashSet<&PathBuf> = self.lo_files.iter().map(|f| &f.path).collect();
                     self.lo_excluded.retain(|p| present.contains(p));
+                    // Deleting a OneDrive file deletes the cloud copy too:
+                    // start those unticked.
+                    for f in &self.lo_files {
+                        if self.lo_seen.insert(f.path.clone()) && f.onedrive {
+                            self.lo_excluded.insert(f.path.clone());
+                        }
+                    }
                 }
                 Err(_) => {
                     let m = sh.t("err.crash");
@@ -355,7 +366,15 @@ impl JunkPage {
             let stats = (self.lo_scanned && !scanning).then(|| (kept.iter().map(|f| f.size).sum(), kept.len() as u64));
             let (title_key, desc_key) = kind_keys(kind);
             let unticked = files.len() - kept.len();
-            let note = (unticked > 0).then(|| sh.t("lo.unticked").replace("{n}", &unticked.to_string()));
+            let od = files.iter().filter(|f| f.onedrive).count();
+            let mut notes = Vec::new();
+            if unticked > 0 {
+                notes.push(sh.t("lo.unticked").replace("{n}", &unticked.to_string()));
+            }
+            if od > 0 {
+                notes.push(sh.t("lo.onedrive_note").replace("{n}", &od.to_string()));
+            }
+            let note = (!notes.is_empty()).then(|| notes.join(" · "));
             let mut open_review = false;
             let resp = row_card(ui, sh, &mut on, !self.busy(), sh.t(title_key), sh.t(desc_key), note.as_deref(), stats, scanning, |ui| {
                 if !files.is_empty() && ui.small_button(sh.t("lo.review")).clicked() {
@@ -426,7 +445,11 @@ impl JunkPage {
                             let w = (ui.available_width() - 210.0).max(120.0);
                             ui.allocate_ui_with_layout(egui::vec2(w, row_h), Layout::left_to_right(Align::Center), |ui| {
                                 ui.set_min_width(w);
-                                ui.add(egui::Label::new(f.path.display().to_string()).truncate());
+                                if f.onedrive {
+                                    theme::badge(ui, "☁ OneDrive", theme::WARN);
+                                }
+                                ui.add(egui::Label::new(f.path.display().to_string()).truncate())
+                                    .on_hover_text(if f.onedrive { sh.t("lo.onedrive_tip") } else { "" });
                             });
                             ui.add_sized([76.0, row_h], egui::Label::new(RichText::new(util::size(f.size)).strong()));
                             ui.label(RichText::new(util::date(f.modified)).small().color(MUTED));
