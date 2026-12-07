@@ -8,22 +8,26 @@ use crate::{recycle, Progress};
 use rayon::prelude::*;
 use std::borrow::Borrow;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-#[derive(Clone, Debug)]
-pub struct FoundFile {
-    pub path: PathBuf,
+#[derive(Clone, Copy, Debug)]
+pub struct JunkFileRec {
     pub size: u64,
+    pub dir_idx: u32,
+    pub name_off: u32,
+    pub name_len: u16,
 }
 
 #[derive(Clone, Debug, Default)]
 pub struct CategoryScan {
     pub id: String,
-    pub files: Vec<FoundFile>,
+    pub dir_paths: Vec<Box<str>>,
+    pub name_buf: Vec<u8>,
+    pub file_recs: Vec<JunkFileRec>,
     /// Sub-folders that may be empty after cleaning, deepest first.
-    pub dirs: Vec<PathBuf>,
+    pub empty_dirs: Vec<Box<str>>,
     pub roots: Vec<PathBuf>,
     pub bytes: u64,
     /// Recycle Bin (bytes, items) when this category includes it.
@@ -37,7 +41,27 @@ impl CategoryScan {
         self.bytes + self.recycle.map_or(0, |r| r.0)
     }
     pub fn total_items(&self) -> u64 {
-        self.files.len() as u64 + self.recycle.map_or(0, |r| r.1)
+        self.file_recs.len() as u64 + self.recycle.map_or(0, |r| r.1)
+    }
+    pub fn file_count(&self) -> usize {
+        self.file_recs.len()
+    }
+    fn file_name(&self, r: &JunkFileRec) -> &str {
+        let s = r.name_off as usize;
+        std::str::from_utf8(&self.name_buf[s..s + r.name_len as usize]).unwrap_or("")
+    }
+    fn merge(&mut self, child: LocalOut) {
+        let dir_base = self.dir_paths.len() as u32;
+        let name_base = self.name_buf.len() as u32;
+        self.dir_paths.extend(child.dir_paths);
+        self.name_buf.extend_from_slice(&child.name_buf);
+        for mut r in child.file_recs {
+            r.dir_idx += dir_base;
+            r.name_off += name_base;
+            self.file_recs.push(r);
+        }
+        self.empty_dirs.extend(child.empty_dirs);
+        self.bytes += child.bytes;
     }
 }
 
@@ -51,9 +75,27 @@ fn cutoff_unix(min_age_hours: u64) -> Option<u64> {
 
 #[derive(Default)]
 struct LocalOut {
-    files: Vec<FoundFile>,
-    dirs: Vec<PathBuf>,
+    dir_paths: Vec<Box<str>>,
+    name_buf: Vec<u8>,
+    file_recs: Vec<JunkFileRec>,
+    empty_dirs: Vec<Box<str>>,
     bytes: u64,
+}
+
+impl LocalOut {
+    fn merge(&mut self, child: LocalOut) {
+        let dir_base = self.dir_paths.len() as u32;
+        let name_base = self.name_buf.len() as u32;
+        self.dir_paths.extend(child.dir_paths);
+        self.name_buf.extend_from_slice(&child.name_buf);
+        for mut r in child.file_recs {
+            r.dir_idx += dir_base;
+            r.name_off += name_base;
+            self.file_recs.push(r);
+        }
+        self.empty_dirs.extend(child.empty_dirs);
+        self.bytes += child.bytes;
+    }
 }
 
 fn collect_dir_wide(dir_wide: &mut Vec<u16>, cutoff: Option<u64>, p: &Progress) -> LocalOut {
@@ -63,6 +105,7 @@ fn collect_dir_wide(dir_wide: &mut Vec<u16>, cutoff: Option<u64>, p: &Progress) 
     }
     let mut subdirs: Vec<(Vec<u16>, u64)> = Vec::new();
     let mut local_items = 0u64;
+    let mut dir_idx: Option<u32> = None;
     let res = visit_dir_wide(dir_wide, |e, dw| {
         if e.link {
             return;
@@ -71,9 +114,23 @@ fn collect_dir_wide(dir_wide: &mut Vec<u16>, cutoff: Option<u64>, p: &Progress) 
         if e.is_dir {
             subdirs.push((e.name_wide.to_vec(), newest));
         } else if cutoff.is_none_or(|c| newest <= c) {
+            let d_idx = match dir_idx {
+                Some(i) => i,
+                None => {
+                    let i = out.dir_paths.len() as u32;
+                    out.dir_paths.push(short_path_wide(dw, None).to_string_lossy().into_owned().into_boxed_str());
+                    dir_idx = Some(i);
+                    i
+                }
+            };
+            let name = String::from_utf16_lossy(e.name_wide);
+            let bytes = name.as_bytes();
+            let len = bytes.len().min(u16::MAX as usize);
+            let off = out.name_buf.len() as u32;
+            out.name_buf.extend_from_slice(&bytes[..len]);
+            out.file_recs.push(JunkFileRec { size: e.size, dir_idx: d_idx, name_off: off, name_len: len as u16 });
             out.bytes += e.size;
             local_items += 1;
-            out.files.push(FoundFile { path: short_path_wide(dw, Some(e.name_wide)), size: e.size });
         }
     });
     if res.is_err() {
@@ -91,18 +148,18 @@ fn collect_dir_wide(dir_wide: &mut Vec<u16>, cutoff: Option<u64>, p: &Progress) 
             dir_wide.push(b'\\' as u16);
         }
         dir_wide.extend_from_slice(&sub);
-        let child_path = cutoff.is_none_or(|c| newest <= c).then(|| short_path_wide(dir_wide, None));
+        let child_path = cutoff
+            .is_none_or(|c| newest <= c)
+            .then(|| short_path_wide(dir_wide, None).to_string_lossy().into_owned().into_boxed_str());
         let child = collect_dir_wide(dir_wide, cutoff, p);
         dir_wide.truncate(orig);
-        out.bytes += child.bytes;
-        out.files.extend(child.files);
-        out.dirs.extend(child.dirs);
+        out.merge(child);
         if let Some(cp) = child_path {
-            out.dirs.push(cp);
+            out.empty_dirs.push(cp);
         }
     } else if !subdirs.is_empty() {
         let base = dir_wide.as_slice();
-        let children: Vec<(Option<PathBuf>, LocalOut)> = subdirs
+        let children: Vec<(Option<Box<str>>, LocalOut)> = subdirs
             .into_par_iter()
             .map(|(sub, newest)| {
                 let mut child_wide = Vec::with_capacity(base.len() + 1 + sub.len());
@@ -111,16 +168,16 @@ fn collect_dir_wide(dir_wide: &mut Vec<u16>, cutoff: Option<u64>, p: &Progress) 
                     child_wide.push(b'\\' as u16);
                 }
                 child_wide.extend_from_slice(&sub);
-                let child_path = cutoff.is_none_or(|c| newest <= c).then(|| short_path_wide(&child_wide, None));
+                let child_path = cutoff
+                    .is_none_or(|c| newest <= c)
+                    .then(|| short_path_wide(&child_wide, None).to_string_lossy().into_owned().into_boxed_str());
                 (child_path, collect_dir_wide(&mut child_wide, cutoff, p))
             })
             .collect();
         for (child_path, child) in children {
-            out.bytes += child.bytes;
-            out.files.extend(child.files);
-            out.dirs.extend(child.dirs);
+            out.merge(child);
             if let Some(cp) = child_path {
-                out.dirs.push(cp);
+                out.empty_dirs.push(cp);
             }
         }
     }
@@ -145,13 +202,13 @@ pub fn scan_category(cat: &Category, elevated: bool, p: &Progress) -> CategorySc
                 p.set_message(dir.display().to_string());
                 let mut w = long_path_wide(dir);
                 let sub = io_pool().install(|| collect_dir_wide(&mut w, cutoff_unix(*min_age_hours), p));
-                out.bytes += sub.bytes;
-                out.files.extend(sub.files);
-                out.dirs.extend(sub.dirs);
+                out.merge(sub);
             }
             Target::Files { dir, pattern, min_age_hours, .. } => {
                 let cutoff = cutoff_unix(*min_age_hours);
                 let mut w = long_path_wide(dir);
+                let mut local = LocalOut::default();
+                let mut dir_idx: Option<u32> = None;
                 let _ = visit_dir_wide(&mut w, |e, dw| {
                     if e.is_dir || e.link {
                         return;
@@ -161,21 +218,48 @@ pub fn scan_category(cat: &Category, elevated: bool, p: &Progress) -> CategorySc
                         return;
                     }
                     if cutoff.is_none_or(|c| e.modified.max(e.created) <= c) {
-                        out.bytes += e.size;
+                        let d_idx = match dir_idx {
+                            Some(i) => i,
+                            None => {
+                                let i = local.dir_paths.len() as u32;
+                                local.dir_paths.push(short_path_wide(dw, None).to_string_lossy().into_owned().into_boxed_str());
+                                dir_idx = Some(i);
+                                i
+                            }
+                        };
+                        let bytes = name.as_bytes();
+                        let len = bytes.len().min(u16::MAX as usize);
+                        let off = local.name_buf.len() as u32;
+                        local.name_buf.extend_from_slice(&bytes[..len]);
+                        local.file_recs.push(JunkFileRec {
+                            size: e.size,
+                            dir_idx: d_idx,
+                            name_off: off,
+                            name_len: len as u16,
+                        });
+                        local.bytes += e.size;
                         p.add_items(1);
                         p.add_bytes(e.size);
-                        out.files.push(FoundFile { path: short_path_wide(dw, Some(e.name_wide)), size: e.size });
                     }
                 });
+                out.merge(local);
             }
             Target::File { path, .. } => {
                 if let Ok(meta) = fs::symlink_metadata(path) {
                     if !meta.file_type().is_symlink() && meta.is_file() {
                         let size = meta.len();
-                        out.bytes += size;
+                        let dir_s = path.parent().map(|pr| pr.to_string_lossy().into_owned()).unwrap_or_default();
+                        let fname = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                        let mut local = LocalOut::default();
+                        local.dir_paths.push(dir_s.into_boxed_str());
+                        let bytes = fname.as_bytes();
+                        let len = bytes.len().min(u16::MAX as usize);
+                        local.name_buf.extend_from_slice(&bytes[..len]);
+                        local.file_recs.push(JunkFileRec { size, dir_idx: 0, name_off: 0, name_len: len as u16 });
+                        local.bytes = size;
                         p.add_items(1);
                         p.add_bytes(size);
-                        out.files.push(FoundFile { path: path.clone(), size });
+                        out.merge(local);
                     }
                 }
             }
@@ -198,7 +282,7 @@ pub struct CleanReport {
 }
 
 pub fn clean<S: Borrow<CategoryScan>>(scans: &[S], p: &Progress) -> CleanReport {
-    let total: u64 = scans.iter().map(|s| s.borrow().files.len() as u64).sum();
+    let total: u64 = scans.iter().map(|s| s.borrow().file_count() as u64).sum();
     p.set_total(total.max(1));
     let freed = AtomicU64::new(0);
     let deleted = AtomicU64::new(0);
@@ -210,41 +294,51 @@ pub fn clean<S: Borrow<CategoryScan>>(scans: &[S], p: &Progress) -> CleanReport 
         }
         let s = item.borrow();
         let norm_roots: Vec<String> = s.roots.iter().map(|r| crate::safety::norm(r)).collect();
-        let cat_logs = s
-            .files
+        let (_, cat_logs) = s
+            .file_recs
             .par_iter()
-            .fold(Vec::new, |mut local, f| {
-                if p.is_cancelled() {
-                    return local;
-                }
-                match remove_junk_file_norm(&f.path, &norm_roots) {
-                    Ok(()) => {
-                        freed.fetch_add(f.size, Relaxed);
-                        deleted.fetch_add(1, Relaxed);
-                        local.push(f.path.display().to_string());
+            .fold(
+                || (PathBuf::with_capacity(260), Vec::<String>::new()),
+                |(mut path_buf, mut local), rec| {
+                    if p.is_cancelled() {
+                        return (path_buf, local);
                     }
-                    Err(_) => {
-                        failed.fetch_add(1, Relaxed);
+                    path_buf.clear();
+                    path_buf.push(&*s.dir_paths[rec.dir_idx as usize]);
+                    path_buf.push(s.file_name(rec));
+                    match remove_junk_file_norm(&path_buf, &norm_roots) {
+                        Ok(()) => {
+                            freed.fetch_add(rec.size, Relaxed);
+                            deleted.fetch_add(1, Relaxed);
+                            local.push(path_buf.display().to_string());
+                        }
+                        Err(_) => {
+                            failed.fetch_add(1, Relaxed);
+                        }
                     }
-                }
-                p.inc_done(1);
-                local
-            })
-            .reduce(Vec::new, |mut a, mut b| {
-                a.append(&mut b);
-                a
-            });
+                    p.inc_done(1);
+                    (path_buf, local)
+                },
+            )
+            .reduce(
+                || (PathBuf::new(), Vec::new()),
+                |(_, mut a), (_, mut b)| {
+                    a.append(&mut b);
+                    (PathBuf::new(), a)
+                },
+            );
         log_lines.extend(cat_logs);
 
         if p.is_cancelled() {
             break;
         }
-        for d in &s.dirs {
+        for d in &s.empty_dirs {
             if p.is_cancelled() {
                 break;
             }
-            if crate::safety::junk_allowed_norm(d, &norm_roots) {
-                let _ = fs::remove_dir(d); // only succeeds when empty
+            let dp = Path::new(&**d);
+            if crate::safety::junk_allowed_norm(dp, &norm_roots) {
+                let _ = fs::remove_dir(dp); // only succeeds when empty
             }
         }
         if let Some((bytes, items)) = s.recycle {
@@ -287,7 +381,7 @@ mod tests {
         let p = Progress::new();
         let scans = scan(&[category(&root)], false, &p);
         assert_eq!(scans[0].bytes, 150);
-        assert_eq!(scans[0].files.len(), 2);
+        assert_eq!(scans[0].file_count(), 2);
         let r = clean(&scans, &p);
         assert_eq!(r.freed, 150);
         assert!(root.is_dir());
@@ -311,7 +405,7 @@ mod tests {
         assert!(st.status.success());
         let p = Progress::new();
         let scans = scan(&[category(&root)], false, &p);
-        assert!(scans[0].files.is_empty());
+        assert_eq!(scans[0].file_count(), 0);
         clean(&scans, &p);
         assert!(precious.join("keep.txt").exists());
     }
@@ -323,6 +417,6 @@ mod tests {
         let mut c = category(d.path());
         c.targets = vec![Target::DirContents { dir: d.path().to_path_buf(), min_age_hours: 24, admin: false }];
         let scans = scan(&[c], false, &Progress::new());
-        assert!(scans[0].files.is_empty());
+        assert_eq!(scans[0].file_count(), 0);
     }
 }

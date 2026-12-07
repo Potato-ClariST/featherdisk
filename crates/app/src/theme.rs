@@ -1,6 +1,6 @@
 //! Colours and shared widgets.
 
-use eframe::egui::{self, Color32, CornerRadius, FontId, Margin, RichText, Stroke, TextStyle, Ui};
+use egui::{self, Color32, CornerRadius, FontId, Margin, RichText, Stroke, TextStyle, Ui};
 
 pub const ACCENT: Color32 = Color32::from_rgb(20, 184, 166);
 pub const ACCENT_DIM: Color32 = Color32::from_rgb(15, 118, 110);

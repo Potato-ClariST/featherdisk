@@ -5,7 +5,7 @@ use crate::app::Shared;
 use crate::task::Task;
 use crate::theme::{self, ACCENT, MUTED};
 use crate::util;
-use eframe::egui::{self, Align, Layout, RichText};
+use egui::{self, Align, Layout, RichText};
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::time::Duration;

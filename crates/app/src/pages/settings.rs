@@ -4,7 +4,7 @@ use crate::app::Shared;
 use crate::i18n::Lang;
 use crate::theme::{self, MUTED, OK};
 use crate::util;
-use eframe::egui::{self, RichText};
+use egui::{self, RichText};
 
 pub fn ui(ui: &mut egui::Ui, sh: &mut Shared) {
     theme::page_header(ui, sh.t("settings.title"), sh.t("settings.subtitle"));

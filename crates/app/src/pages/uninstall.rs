@@ -7,7 +7,7 @@ use crate::app::Shared;
 use crate::task::Task;
 use crate::theme::{self, ACCENT, MUTED, OK, WARN};
 use crate::util;
-use eframe::egui::{self, Align, Layout, RichText};
+use egui::{self, Align, Layout, RichText};
 use egui_extras::{Column, TableBuilder};
 use std::collections::HashSet;
 use std::path::PathBuf;

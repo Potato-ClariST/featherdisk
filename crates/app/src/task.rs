@@ -1,6 +1,6 @@
 //! Background work with progress the GUI can poll every frame.
 
-use eframe::egui;
+use egui;
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 use tdc_core::Progress;

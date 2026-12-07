@@ -282,10 +282,10 @@ pub fn list_dir_files(path: &Path) -> io::Result<DirFiles> {
 pub fn io_pool() -> &'static rayon::ThreadPool {
     static POOL: OnceLock<rayon::ThreadPool> = OnceLock::new();
     POOL.get_or_init(|| {
-        let n = std::thread::available_parallelism().map_or(8, |n| n.get());
+        let n = std::thread::available_parallelism().map_or(4, |n| n.get());
         rayon::ThreadPoolBuilder::new()
-            .num_threads((n * 2).clamp(8, 32))
-            .stack_size(4 << 20)
+            .num_threads(n.clamp(4, 12))
+            .stack_size(2 << 20)
             .build()
             .expect("io thread pool")
     })
@@ -297,8 +297,8 @@ pub fn cpu_pool() -> &'static rayon::ThreadPool {
     POOL.get_or_init(|| {
         let n = std::thread::available_parallelism().map_or(4, |n| n.get());
         rayon::ThreadPoolBuilder::new()
-            .num_threads(n.clamp(2, 16))
-            .stack_size(4 << 20)
+            .num_threads(n.clamp(2, 12))
+            .stack_size(2 << 20)
             .build()
             .expect("cpu thread pool")
     })

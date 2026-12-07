@@ -48,8 +48,8 @@ Compare scan methods on a drive (run elevated for MFT):
 cargo run --release -p tdc-core --example bench -- C
 ```
 
-Rendering uses wgpu (DX12 → Vulkan → GL, works on the software adapter) with OpenGL as a
-fallback. Set `TDC_RENDERER=glow` to try OpenGL first.
+Rendering uses a built-in pure-CPU software rasterizer with Win32 GDI presentation (no GPU
+driver DLLs or VRAM overhead).
 
 ## Layout
 

@@ -6,7 +6,7 @@ pub mod uninstall;
 
 use crate::app::Shared;
 use crate::theme;
-use eframe::egui::{self, RichText};
+use egui::{self, RichText};
 
 /// Centered confirmation dialog. Returns Some(true) on confirm, Some(false) on cancel.
 pub fn confirm_dialog(ctx: &egui::Context, sh: &Shared, title: &str, body: &str, ok: &str, danger: bool) -> Option<bool> {

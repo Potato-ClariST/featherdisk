@@ -3,7 +3,7 @@
 use crate::i18n::{t, Lang};
 use crate::pages::{analyzer::AnalyzerPage, dupes::DupesPage, junk::JunkPage, settings, uninstall::UninstallPage};
 use crate::theme::{self, ACCENT, MUTED, SIDEBAR};
-use eframe::egui::{self, Color32, RichText};
+use egui::{self, Color32, RichText};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -76,14 +76,23 @@ pub struct TdcApp {
     uninstall: UninstallPage,
 }
 
-const SETTINGS_KEY: &str = "settings";
+fn settings_path() -> Option<PathBuf> {
+    std::env::var_os("APPDATA").map(|a| PathBuf::from(a).join("TurboDiskCleaner").join("settings.json"))
+}
+
+fn load_settings() -> Settings {
+    settings_path()
+        .and_then(|p| std::fs::read_to_string(p).ok())
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default()
+}
 
 impl TdcApp {
-    pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
-        crate::fonts::install(&cc.egui_ctx);
-        theme::apply(&cc.egui_ctx);
-        let s: Settings = cc.storage.and_then(|st| eframe::get_value(st, SETTINGS_KEY)).unwrap_or_default();
-        let logo = cc.egui_ctx.load_texture(
+    pub fn new(ctx: &egui::Context) -> Self {
+        crate::fonts::install(ctx);
+        theme::apply(ctx);
+        let s = load_settings();
+        let logo = ctx.load_texture(
             "logo",
             egui::ColorImage::from_rgba_unmultiplied([64, 64], &crate::icon::render(64)),
             egui::TextureOptions::LINEAR,
@@ -97,6 +106,17 @@ impl TdcApp {
             analyzer: AnalyzerPage::new(),
             dupes: DupesPage::default(),
             uninstall: UninstallPage::default(),
+        }
+    }
+
+    pub fn save_settings(&self) {
+        if let Some(p) = settings_path() {
+            if let Some(parent) = p.parent() {
+                let _ = std::fs::create_dir_all(parent);
+            }
+            if let Ok(json) = serde_json::to_string_pretty(&self.sh.s) {
+                let _ = std::fs::write(p, json);
+            }
         }
     }
 
@@ -204,10 +224,8 @@ impl TdcApp {
             });
         ctx.request_repaint_after(Duration::from_millis(250));
     }
-}
 
-impl eframe::App for TdcApp {
-    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+    pub fn update(&mut self, ctx: &egui::Context) {
         self.cleanup.poll(&mut self.sh);
         self.browser.poll(&mut self.sh);
         self.analyzer.poll(&mut self.sh);
@@ -230,9 +248,5 @@ impl eframe::App for TdcApp {
         if self.busy() {
             ctx.request_repaint_after(Duration::from_millis(80));
         }
-    }
-
-    fn save(&mut self, storage: &mut dyn eframe::Storage) {
-        eframe::set_value(storage, SETTINGS_KEY, &self.sh.s);
     }
 }
