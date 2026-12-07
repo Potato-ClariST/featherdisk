@@ -68,8 +68,8 @@ pub fn t(lang: Lang, key: &str) -> &'static str {
         // junk pages
         "cleanup.title" => ("一鍵清理", "Cleanup"),
         "cleanup.subtitle" => (
-            "清除暫存檔、系統快取同應用程式快取，唔會掂你嘅個人檔案。",
-            "Removes temporary files and system / app caches. Your personal files are never touched.",
+            "清除暫存檔、系統同應用程式快取。所有磁碟上嘅安裝檔同壓縮檔要你揀咗先會刪。",
+            "Removes temporary files and system / app caches. Installers and archives on all drives are only removed when you select them.",
         ),
         "browser.title" => ("瀏覽器快取", "Browser caches"),
         "browser.subtitle" => ("清除各瀏覽器同所有設定檔嘅快取。", "Clears the cache of every browser and profile."),
@@ -108,6 +108,31 @@ pub fn t(lang: Lang, key: &str) -> &'static str {
         "junk.selected" => ("已選 {n} 項", "{n} selected"),
         "junk.report" => ("已釋放 {size} · 刪除咗 {n} 個項目", "Freed {size} · {n} items deleted"),
         "junk.report.skipped" => ("{n} 個檔案使用中，已略過", "{n} files in use were skipped"),
+
+        // installers / archives on every drive
+        "group.leftovers" => ("安裝檔、壓縮檔同光碟映像（所有磁碟）", "Installers, archives and disk images (all drives)"),
+        "lo.note" => ("· 會移去資源回收筒，建議先檢視", "· Moved to the Recycle Bin, review first"),
+        "lo.installer" => ("安裝檔", "Installers"),
+        "lo.installer.desc" => (
+            ".msi / .msix / .appx，Downloads 入面嘅 .exe，同埋名有 setup / install 嘅 .exe",
+            ".msi / .msix / .appx, .exe files in Downloads, and .exe files named setup / install",
+        ),
+        "lo.archive" => ("壓縮檔", "Archives"),
+        "lo.archive.desc" => (".zip / .rar / .7z / .tar / .gz 等（1 MB 以上）", ".zip / .rar / .7z / .tar / .gz etc. (1 MB and up)"),
+        "lo.disk_image" => ("光碟映像", "Disk images"),
+        "lo.disk_image.desc" => (".iso / .img 光碟或者磁碟映像檔", ".iso / .img disc and disk images"),
+        "lo.review" => ("🔍 檢視", "🔍 Review"),
+        "lo.unticked" => ("已剔走 {n} 個檔案", "{n} files unticked"),
+        "lo.scanning" => ("搜尋所有磁碟中… 已檢查 {n} 個檔案", "Searching all drives… {n} files checked"),
+        "lo.review.summary" => ("已選 {n} / {total} 個檔案 · {size}", "{n} of {total} files selected · {size}"),
+        "lo.confirm.recycle" => (
+            "另外將 {n} 個安裝檔 / 壓縮檔（{size}）移去資源回收筒。",
+            "Also move {n} installers / archives ({size}) to the Recycle Bin.",
+        ),
+        "lo.confirm.permanent" => (
+            "另外將會永久刪除 {n} 個安裝檔 / 壓縮檔（{size}）！",
+            "Also permanently delete {n} installers / archives ({size})!",
+        ),
 
         // categories
         "cat.user_temp" => ("使用者暫存檔", "User temporary files"),

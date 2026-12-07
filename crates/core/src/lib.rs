@@ -7,6 +7,7 @@ pub mod delete;
 pub mod drives;
 pub mod dupes;
 pub mod junk;
+pub mod leftovers;
 pub mod mft;
 pub mod progress;
 pub mod recycle;

@@ -15,6 +15,8 @@ pub struct DriveInfo {
     pub fs: String,
     pub total: u64,
     pub free: u64,
+    /// USB stick / card reader.
+    pub removable: bool,
 }
 
 impl DriveInfo {
@@ -61,5 +63,5 @@ pub fn info(letter: char) -> Option<DriveInfo> {
             fs.len() as u32,
         );
     }
-    Some(DriveInfo { letter, label: from_wide(&label), fs: from_wide(&fs), total, free })
+    Some(DriveInfo { letter, label: from_wide(&label), fs: from_wide(&fs), total, free, removable: ty == DRIVE_REMOVABLE })
 }
