@@ -1,0 +1,232 @@
+//! Main window: top bar, sidebar navigation and the active page.
+
+use crate::i18n::{t, Lang};
+use crate::pages::{analyzer::AnalyzerPage, dupes::DupesPage, junk::JunkPage, settings};
+use crate::theme::{self, ACCENT, MUTED, SIDEBAR};
+use eframe::egui::{self, Color32, RichText};
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+use tdc_core::rules::Group;
+
+#[derive(Serialize, Deserialize, Clone)]
+#[serde(default)]
+pub struct Settings {
+    pub lang: Lang,
+    /// User files (large files, duplicates) go to the Recycle Bin.
+    pub recycle: bool,
+    pub junk_selection: HashMap<String, bool>,
+    pub dupe_roots: Vec<PathBuf>,
+    pub dupe_min_idx: usize,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Settings {
+            lang: Lang::detect(),
+            recycle: true,
+            junk_selection: HashMap::new(),
+            dupe_roots: std::env::var_os("USERPROFILE").map(PathBuf::from).into_iter().collect(),
+            dupe_min_idx: 2,
+        }
+    }
+}
+
+pub struct Toast {
+    pub text: String,
+    pub error: bool,
+    pub at: Instant,
+}
+
+/// State every page can use.
+pub struct Shared {
+    pub s: Settings,
+    pub elevated: bool,
+    pub toast: Option<Toast>,
+}
+
+impl Shared {
+    pub fn t(&self, key: &str) -> &'static str {
+        t(self.s.lang, key)
+    }
+    pub fn notify(&mut self, text: impl Into<String>, error: bool) {
+        self.toast = Some(Toast { text: text.into(), error, at: Instant::now() });
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Page {
+    Cleanup,
+    Browser,
+    Analyzer,
+    Dupes,
+    Settings,
+}
+
+pub struct TdcApp {
+    sh: Shared,
+    page: Page,
+    logo: egui::TextureHandle,
+    cleanup: JunkPage,
+    browser: JunkPage,
+    analyzer: AnalyzerPage,
+    dupes: DupesPage,
+}
+
+const SETTINGS_KEY: &str = "settings";
+
+impl TdcApp {
+    pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
+        crate::fonts::install(&cc.egui_ctx);
+        theme::apply(&cc.egui_ctx);
+        let s: Settings = cc.storage.and_then(|st| eframe::get_value(st, SETTINGS_KEY)).unwrap_or_default();
+        let logo = cc.egui_ctx.load_texture(
+            "logo",
+            egui::ColorImage::from_rgba_unmultiplied([64, 64], &crate::icon::render(64)),
+            egui::TextureOptions::LINEAR,
+        );
+        TdcApp {
+            sh: Shared { s, elevated: tdc_core::admin::is_elevated(), toast: None },
+            page: Page::Cleanup,
+            logo,
+            cleanup: JunkPage::new(&[Group::System, Group::Apps]),
+            browser: JunkPage::new(&[Group::Browser]),
+            analyzer: AnalyzerPage::new(),
+            dupes: DupesPage::default(),
+        }
+    }
+
+    fn busy(&self) -> bool {
+        self.cleanup.busy() || self.browser.busy() || self.analyzer.busy() || self.dupes.busy()
+    }
+
+    fn top_bar(&mut self, ctx: &egui::Context) {
+        egui::TopBottomPanel::top("top")
+            .frame(egui::Frame::new().fill(SIDEBAR).inner_margin(egui::Margin::symmetric(14, 8)))
+            .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    ui.add(egui::Image::new((self.logo.id(), egui::vec2(26.0, 26.0))));
+                    ui.label(RichText::new("Turbo Disk Cleaner").size(17.0).strong());
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let lang_label = match self.sh.s.lang {
+                            Lang::Zh => "English",
+                            Lang::En => "中文",
+                        };
+                        if ui.button(lang_label).clicked() {
+                            self.sh.s.lang = self.sh.s.lang.other();
+                        }
+                        ui.add_space(6.0);
+                        if self.sh.elevated {
+                            theme::badge(ui, self.sh.t("admin.on"), theme::OK);
+                        } else {
+                            if ui
+                                .button(self.sh.t("admin.restart"))
+                                .on_hover_text(self.sh.t("admin.restart.tip"))
+                                .clicked()
+                            {
+                                if tdc_core::admin::relaunch_elevated() {
+                                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                                } else {
+                                    let msg = self.sh.t("admin.failed");
+                                    self.sh.notify(msg, true);
+                                }
+                            }
+                            theme::badge(ui, self.sh.t("admin.off"), MUTED);
+                        }
+                    });
+                });
+            });
+    }
+
+    fn sidebar(&mut self, ctx: &egui::Context) {
+        egui::SidePanel::left("nav")
+            .resizable(false)
+            .exact_width(200.0)
+            .frame(egui::Frame::new().fill(SIDEBAR).inner_margin(egui::Margin::symmetric(10, 14)))
+            .show(ctx, |ui| {
+                let items = [
+                    (Page::Cleanup, "🗑", "nav.cleanup", self.cleanup.busy()),
+                    (Page::Browser, "🌐", "nav.browser", self.browser.busy()),
+                    (Page::Analyzer, "📊", "nav.analyzer", self.analyzer.busy()),
+                    (Page::Dupes, "📋", "nav.dupes", self.dupes.busy()),
+                    (Page::Settings, "⚙", "nav.settings", false),
+                ];
+                for (page, icon, key, busy) in items {
+                    let selected = self.page == page;
+                    let text = RichText::new(format!("{icon}   {}", self.sh.t(key)))
+                        .size(15.0)
+                        .color(if selected { Color32::WHITE } else { theme::TEXT });
+                    let fill = if selected { theme::ACCENT_DIM } else { Color32::TRANSPARENT };
+                    let r = ui.add_sized(
+                        [ui.available_width(), 40.0],
+                        egui::Button::new(text).fill(fill).stroke(egui::Stroke::NONE),
+                    );
+                    if busy {
+                        let c = r.rect.right_center() - egui::vec2(14.0, 0.0);
+                        ui.painter().circle_filled(c, 4.0, ACCENT);
+                    }
+                    if r.clicked() {
+                        self.page = page;
+                    }
+                    ui.add_space(2.0);
+                }
+                ui.with_layout(egui::Layout::bottom_up(egui::Align::LEFT), |ui| {
+                    ui.label(RichText::new(format!("v{}", env!("CARGO_PKG_VERSION"))).small().color(MUTED));
+                });
+            });
+    }
+
+    fn toast(&mut self, ctx: &egui::Context) {
+        let Some(toast) = &self.sh.toast else { return };
+        if toast.at.elapsed() > Duration::from_secs(5) {
+            self.sh.toast = None;
+            return;
+        }
+        let color = if toast.error { theme::DANGER } else { theme::OK };
+        egui::Area::new(egui::Id::new("toast"))
+            .anchor(egui::Align2::RIGHT_BOTTOM, [-20.0, -20.0])
+            .order(egui::Order::Foreground)
+            .show(ctx, |ui| {
+                egui::Frame::new()
+                    .fill(theme::CARD)
+                    .stroke(egui::Stroke::new(1.0_f32,color))
+                    .corner_radius(8)
+                    .inner_margin(egui::Margin::symmetric(14, 10))
+                    .show(ui, |ui| {
+                        ui.set_max_width(420.0);
+                        ui.label(RichText::new(&toast.text).color(theme::TEXT));
+                    });
+            });
+        ctx.request_repaint_after(Duration::from_millis(250));
+    }
+}
+
+impl eframe::App for TdcApp {
+    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.cleanup.poll(&mut self.sh);
+        self.browser.poll(&mut self.sh);
+        self.analyzer.poll(&mut self.sh);
+        self.dupes.poll(&mut self.sh);
+
+        self.top_bar(ctx);
+        self.sidebar(ctx);
+        egui::CentralPanel::default()
+            .frame(egui::Frame::new().fill(theme::BG).inner_margin(egui::Margin::symmetric(22, 16)))
+            .show(ctx, |ui| match self.page {
+                Page::Cleanup => self.cleanup.ui(ui, &mut self.sh),
+                Page::Browser => self.browser.ui(ui, &mut self.sh),
+                Page::Analyzer => self.analyzer.ui(ui, &mut self.sh),
+                Page::Dupes => self.dupes.ui(ui, &mut self.sh),
+                Page::Settings => settings::ui(ui, &mut self.sh),
+            });
+        self.toast(ctx);
+        if self.busy() {
+            ctx.request_repaint_after(Duration::from_millis(80));
+        }
+    }
+
+    fn save(&mut self, storage: &mut dyn eframe::Storage) {
+        eframe::set_value(storage, SETTINGS_KEY, &self.sh.s);
+    }
+}

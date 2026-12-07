@@ -1,0 +1,28 @@
+[package]
+name = "tdc-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Turbo Disk Cleaner"
+build = "build.rs"
+
+[[bin]]
+name = "TurboDiskCleaner"
+path = "src/main.rs"
+
+[dependencies]
+tdc-core = { path = "../core" }
+eframe = { version = "0.31", default-features = false, features = [
+    "default_fonts",
+    "glow",
+    "wgpu",
+    "persistence",
+    "accesskit",
+] }
+egui_extras = { version = "0.31", default-features = false }
+rfd = "0.15"
+serde = { version = "1", features = ["derive"] }
+windows-sys = { version = "0.59", features = ["Win32_Globalization"] }
+
+[build-dependencies]
+embed-resource = "2.5"

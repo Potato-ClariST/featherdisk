@@ -1,0 +1,48 @@
+# Turbo Disk Cleaner ⚡
+
+Fast, portable disk cleaner for Windows 10 / 11. One `.exe`, no installer, no runtime
+(static CRT; it only uses DLLs that ship with Windows). Traditional Chinese + English UI.
+
+## Features
+
+| Page | What it does |
+| --- | --- |
+| 一鍵清理 / Cleanup | Temp files, Windows Update cache, Delivery Optimization, error reports, crash dumps, GPU shader caches, thumbnail cache, old logs, Recycle Bin, app caches (Discord, Slack, VS Code, Teams, Spotify, Steam, npm, pip) |
+| 瀏覽器 / Browsers | Cache of Chrome, Edge, Brave, Vivaldi, Opera (GX), Arc, Yandex, Firefox, all profiles. Never touches cookies, passwords, history or bookmarks |
+| 空間分析 / Disk usage | Folder tree, top 1000 largest files, file types. As admin on NTFS it reads the Master File Table directly (WizTree-style); otherwise a parallel `FindFirstFileExW` walk |
+| 重複檔案 / Duplicates | Size → 64 KB xxh3 prefix → full BLAKE3; hard links and cloud-only (OneDrive) files excluded |
+
+Runs as a normal user. "Restart as administrator" unlocks system caches and the MFT scan.
+
+## Safety
+
+- Junk is deleted only *inside* each rule's folder; the folder itself is kept.
+- Symlinks / junctions are never followed or deleted.
+- Windows, Program Files, profile roots etc. are hard-protected (`crates/core/src/safety.rs`).
+- Temp files younger than 24 h are skipped; locked files are skipped.
+- Large / duplicate files go to the Recycle Bin by default.
+- Every deletion is logged to `%LOCALAPPDATA%\TurboDiskCleaner\logs`.
+
+## Build
+
+Needs Rust (MSVC toolchain) and Visual Studio Build Tools (C++).
+
+```powershell
+cargo build --release
+# -> target\release\TurboDiskCleaner.exe
+cargo test
+```
+
+Compare scan methods on a drive (run elevated for MFT):
+
+```powershell
+cargo run --release -p tdc-core --example bench -- C
+```
+
+Rendering uses wgpu (DX12 → Vulkan → GL, works on the software adapter) with OpenGL as a
+fallback. Set `TDC_RENDERER=glow` to try OpenGL first.
+
+## Layout
+
+- `crates/core` – all disk logic (rules, scan, MFT reader, duplicates, deletion, safety), unit tested
+- `crates/app` – egui GUI; `build.rs` draws the icon and embeds manifest + version info
