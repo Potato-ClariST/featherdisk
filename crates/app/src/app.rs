@@ -1,7 +1,7 @@
 //! Main window: top bar, sidebar navigation and the active page.
 
 use crate::i18n::{t, Lang};
-use crate::pages::{analyzer::AnalyzerPage, dupes::DupesPage, junk::JunkPage, settings};
+use crate::pages::{analyzer::AnalyzerPage, dupes::DupesPage, junk::JunkPage, settings, uninstall::UninstallPage};
 use crate::theme::{self, ACCENT, MUTED, SIDEBAR};
 use eframe::egui::{self, Color32, RichText};
 use serde::{Deserialize, Serialize};
@@ -61,6 +61,7 @@ enum Page {
     Browser,
     Analyzer,
     Dupes,
+    Uninstall,
     Settings,
 }
 
@@ -72,6 +73,7 @@ pub struct TdcApp {
     browser: JunkPage,
     analyzer: AnalyzerPage,
     dupes: DupesPage,
+    uninstall: UninstallPage,
 }
 
 const SETTINGS_KEY: &str = "settings";
@@ -94,11 +96,12 @@ impl TdcApp {
             browser: JunkPage::new(&[Group::Browser]),
             analyzer: AnalyzerPage::new(),
             dupes: DupesPage::default(),
+            uninstall: UninstallPage::default(),
         }
     }
 
     fn busy(&self) -> bool {
-        self.cleanup.busy() || self.browser.busy() || self.analyzer.busy() || self.dupes.busy()
+        self.cleanup.busy() || self.browser.busy() || self.analyzer.busy() || self.dupes.busy() || self.uninstall.busy()
     }
 
     fn top_bar(&mut self, ctx: &egui::Context) {
@@ -150,6 +153,7 @@ impl TdcApp {
                     (Page::Browser, "🌐", "nav.browser", self.browser.busy()),
                     (Page::Analyzer, "📊", "nav.analyzer", self.analyzer.busy()),
                     (Page::Dupes, "📋", "nav.dupes", self.dupes.busy()),
+                    (Page::Uninstall, "📦", "nav.uninstall", self.uninstall.busy()),
                     (Page::Settings, "⚙", "nav.settings", false),
                 ];
                 for (page, icon, key, busy) in items {
@@ -208,6 +212,7 @@ impl eframe::App for TdcApp {
         self.browser.poll(&mut self.sh);
         self.analyzer.poll(&mut self.sh);
         self.dupes.poll(&mut self.sh);
+        self.uninstall.poll(&mut self.sh);
 
         self.top_bar(ctx);
         self.sidebar(ctx);
@@ -218,6 +223,7 @@ impl eframe::App for TdcApp {
                 Page::Browser => self.browser.ui(ui, &mut self.sh),
                 Page::Analyzer => self.analyzer.ui(ui, &mut self.sh),
                 Page::Dupes => self.dupes.ui(ui, &mut self.sh),
+                Page::Uninstall => self.uninstall.ui(ui, &mut self.sh),
                 Page::Settings => settings::ui(ui, &mut self.sh),
             });
         self.toast(ctx);

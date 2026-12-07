@@ -2,6 +2,7 @@ pub mod analyzer;
 pub mod dupes;
 pub mod junk;
 pub mod settings;
+pub mod uninstall;
 
 use crate::app::Shared;
 use crate::theme;

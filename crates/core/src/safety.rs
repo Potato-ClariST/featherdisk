@@ -141,6 +141,46 @@ mod tests {
     }
 }
 
+/// Leftovers of a removed program may be deleted inside Program Files,
+/// ProgramData and AppData, but never those roots themselves, folders shared
+/// by many programs, anything in Windows, or a drive root.
+pub fn uninstall_allowed(path: &Path) -> bool {
+    let n = norm(path);
+    if depth(&n) < 1 || !path.is_absolute() {
+        return false;
+    }
+    let e = env();
+    if inside(&n, &e.windir) || e.roots.iter().any(|r| *r == n) || n == e.program_data {
+        return false;
+    }
+    let mut shared: Vec<String> = Vec::new();
+    for var in ["ProgramFiles", "ProgramFiles(x86)", "ProgramW6432"] {
+        if let Some(pf) = env_norm(var) {
+            if n == pf {
+                return false;
+            }
+            for d in [
+                "common files", "windowsapps", "microsoft", "windows defender", "windows nt", "internet explorer",
+                "microsoft.net", "dotnet", "reference assemblies", "windows kits", "msbuild", "microsoft sdks",
+                "windows mail", "windows media player", "windows photo viewer", "windows sidebar",
+                "windowspowershell", "modifiablewindowsapps", "uninstall information",
+            ] {
+                shared.push(format!("{pf}\\{d}"));
+            }
+        }
+    }
+    shared.push(format!("{}\\microsoft", e.program_data));
+    shared.push(format!("{}\\package cache", e.program_data));
+    for var in ["APPDATA", "LOCALAPPDATA"] {
+        if let Some(a) = env_norm(var) {
+            for d in ["microsoft", "packages", "programs", "temp"] {
+                shared.push(format!("{a}\\{d}"));
+            }
+        }
+    }
+    !shared.contains(&n)
+}
+
 /// Windows / Program Files and friends: skipped when hunting duplicates.
 pub fn is_system_dir(path: &Path) -> bool {
     let n = norm(path);

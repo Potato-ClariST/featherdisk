@@ -11,6 +11,7 @@ Fast, portable disk cleaner for Windows 10 / 11. One `.exe`, no installer, no ru
 | 瀏覽器 / Browsers | Cache of Chrome, Edge, Brave, Vivaldi, Opera (GX), Arc, Yandex, Firefox, all profiles. Never touches cookies, passwords, history or bookmarks |
 | 空間分析 / Disk usage | Folder tree, top 1000 largest files, file types. As admin on NTFS it reads the Master File Table directly (WizTree-style); otherwise a parallel `FindFirstFileExW` walk |
 | 重複檔案 / Duplicates | Size → 64 KB xxh3 prefix → full BLAKE3; hard links and cloud-only (OneDrive) files excluded |
+| 程式移除 / Uninstaller | Desktop programs (Uninstall keys) and Store apps. Runs the program's own uninstaller (batch: silent where supported), then lists leftover folders, shortcuts, services, processes and registry keys. **Force remove** skips a broken uninstaller. Files go to the Recycle Bin; registry keys are exported to `.reg` before deletion. Also finds leftovers of already-removed programs and orphaned `C:\Windows\Installer` packages (admin) |
 
 Runs as a normal user. "Restart as administrator" unlocks system caches and the MFT scan.
 
@@ -33,6 +34,12 @@ Needs Rust (MSVC toolchain) and Visual Studio Build Tools (C++).
 cargo build --release
 # -> target\release\TurboDiskCleaner.exe
 cargo test
+```
+
+Read-only check of program listing and leftover detection (nothing is removed):
+
+```powershell
+cargo run --release -p tdc-core --example programs -- 7-zip
 ```
 
 Compare scan methods on a drive (run elevated for MFT):
