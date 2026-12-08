@@ -1,18 +1,18 @@
 [package]
-name = "tdc-app"
+name = "featherdisk-app"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Turbo Disk Cleaner"
+description = "FeatherDisk — Lightweight Windows Disk Cleaner"
 build = "build.rs"
 
 [[bin]]
-name = "TurboDiskCleaner"
+name = "FeatherDisk"
 path = "src/main.rs"
 
 [dependencies]
-tdc-core = { path = "../core" }
-tdc-sw-render = { path = "../sw-render" }
+featherdisk-core = { path = "../core" }
+featherdisk-sw-render = { path = "../sw-render" }
 egui = { version = "0.31", default-features = false }
 egui-winit = { version = "0.31", default-features = false }
 egui_extras = { version = "0.31", default-features = false }

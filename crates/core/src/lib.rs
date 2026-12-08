@@ -1,4 +1,4 @@
-//! Core logic for Turbo Disk Cleaner. Everything that touches the disk lives
+//! Core logic for FeatherDisk. Everything that touches the disk lives
 //! here so it can be unit tested without the GUI.
 
 pub mod admin;

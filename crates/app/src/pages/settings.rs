@@ -32,7 +32,7 @@ pub fn ui(ui: &mut egui::Ui, sh: &mut Shared) {
             } else {
                 ui.label(RichText::new(sh.t("settings.admin.off")).color(MUTED));
                 if ui.button(sh.t("admin.restart")).clicked() {
-                    if tdc_core::admin::relaunch_elevated() {
+                    if featherdisk_core::admin::relaunch_elevated() {
                         ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
                     } else {
                         let m = sh.t("admin.failed");
@@ -44,7 +44,7 @@ pub fn ui(ui: &mut egui::Ui, sh: &mut Shared) {
         ui.add_space(8.0);
         theme::card(ui, |ui| {
             ui.label(RichText::new(sh.t("settings.logs")).strong());
-            let dir = tdc_core::delete::log_dir();
+            let dir = featherdisk_core::delete::log_dir();
             ui.label(RichText::new(dir.display().to_string()).small().color(MUTED));
             if ui.button(sh.t("settings.open_logs")).clicked() {
                 util::open_folder(&dir);
@@ -52,7 +52,7 @@ pub fn ui(ui: &mut egui::Ui, sh: &mut Shared) {
         });
         ui.add_space(8.0);
         theme::card(ui, |ui| {
-            ui.label(RichText::new(format!("Turbo Disk Cleaner v{}", env!("CARGO_PKG_VERSION"))).strong());
+            ui.label(RichText::new(format!("FeatherDisk v{}", env!("CARGO_PKG_VERSION"))).strong());
             ui.label(RichText::new(sh.t("settings.about")).small().color(MUTED));
         });
     });

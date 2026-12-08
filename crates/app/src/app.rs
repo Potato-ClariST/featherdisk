@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
-use tdc_core::rules::Group;
+use featherdisk_core::rules::Group;
 
 #[derive(Serialize, Deserialize, Clone)]
 #[serde(default)]
@@ -65,7 +65,7 @@ enum Page {
     Settings,
 }
 
-pub struct TdcApp {
+pub struct FeatherDiskApp {
     sh: Shared,
     page: Page,
     logo: egui::TextureHandle,
@@ -77,17 +77,21 @@ pub struct TdcApp {
 }
 
 fn settings_path() -> Option<PathBuf> {
-    std::env::var_os("APPDATA").map(|a| PathBuf::from(a).join("TurboDiskCleaner").join("settings.json"))
+    std::env::var_os("APPDATA").map(|a| PathBuf::from(a).join("FeatherDisk").join("settings.json"))
 }
 
 fn load_settings() -> Settings {
+    let legacy = std::env::var_os("APPDATA")
+        .map(|a| PathBuf::from(a).join("TurboDiskCleaner").join("settings.json"));
     settings_path()
+        .filter(|p| p.exists())
+        .or(legacy)
         .and_then(|p| std::fs::read_to_string(p).ok())
         .and_then(|s| serde_json::from_str(&s).ok())
         .unwrap_or_default()
 }
 
-impl TdcApp {
+impl FeatherDiskApp {
     pub fn new(ctx: &egui::Context) -> Self {
         crate::fonts::install(ctx);
         theme::apply(ctx);
@@ -97,8 +101,8 @@ impl TdcApp {
             egui::ColorImage::from_rgba_unmultiplied([64, 64], &crate::icon::render(64)),
             egui::TextureOptions::LINEAR,
         );
-        TdcApp {
-            sh: Shared { s, elevated: tdc_core::admin::is_elevated(), toast: None },
+        FeatherDiskApp {
+            sh: Shared { s, elevated: featherdisk_core::admin::is_elevated(), toast: None },
             page: Page::Cleanup,
             logo,
             cleanup: JunkPage::new(&[Group::System, Group::Apps]),
@@ -130,7 +134,7 @@ impl TdcApp {
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
                     ui.add(egui::Image::new((self.logo.id(), egui::vec2(26.0, 26.0))));
-                    ui.label(RichText::new("Turbo Disk Cleaner").size(17.0).strong());
+                    ui.label(RichText::new("FeatherDisk").size(17.0).strong());
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         let lang_label = match self.sh.s.lang {
                             Lang::Zh => "English",
@@ -148,7 +152,7 @@ impl TdcApp {
                                 .on_hover_text(self.sh.t("admin.restart.tip"))
                                 .clicked()
                             {
-                                if tdc_core::admin::relaunch_elevated() {
+                                if featherdisk_core::admin::relaunch_elevated() {
                                     ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                                 } else {
                                     let msg = self.sh.t("admin.failed");

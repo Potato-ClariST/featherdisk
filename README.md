@@ -1,6 +1,6 @@
-# Turbo Disk Cleaner ⚡
+# FeatherDisk
 
-Fast, portable disk cleaner for Windows 10 / 11. One `.exe`, no installer, no runtime
+Fast, lightweight portable disk cleaner for Windows 10 / 11 (~2 MB single `.exe`, ~13 MB RAM). No installer, no runtime
 (static CRT; it only uses DLLs that ship with Windows). Traditional Chinese + English UI.
 
 ## Features
@@ -24,7 +24,7 @@ Runs as a normal user. "Restart as administrator" unlocks system caches and the 
 - Large / duplicate files, installers and archives go to the Recycle Bin by default.
 - The installer / archive search skips system folders, AppData, game libraries (Steam, Epic, Riot…)
   and developer caches (node_modules, .git…), where archives belong to installed programs.
-- Every deletion is logged to `%LOCALAPPDATA%\TurboDiskCleaner\logs`.
+- Every deletion is logged to `%LOCALAPPDATA%\FeatherDisk\logs`.
 
 ## Build
 
@@ -32,20 +32,20 @@ Needs Rust (MSVC toolchain) and Visual Studio Build Tools (C++).
 
 ```powershell
 cargo build --release
-# -> target\release\TurboDiskCleaner.exe
+# -> target\release\FeatherDisk.exe
 cargo test
 ```
 
 Read-only check of program listing and leftover detection (nothing is removed):
 
 ```powershell
-cargo run --release -p tdc-core --example programs -- 7-zip
+cargo run --release -p featherdisk-core --example programs -- 7-zip
 ```
 
 Compare scan methods on a drive (run elevated for MFT):
 
 ```powershell
-cargo run --release -p tdc-core --example bench -- C
+cargo run --release -p featherdisk-core --example bench -- C
 ```
 
 Rendering uses a built-in pure-CPU software rasterizer with Win32 GDI presentation (no GPU
@@ -54,4 +54,5 @@ driver DLLs or VRAM overhead).
 ## Layout
 
 - `crates/core` – all disk logic (rules, scan, MFT reader, duplicates, deletion, safety), unit tested
-- `crates/app` – egui GUI; `build.rs` draws the icon and embeds manifest + version info
+- `crates/sw-render` – pure-CPU banded GDI software rasterizer (`opt-level = 3`)
+- `crates/app` – egui GUI (`opt-level = "z"`); `build.rs` draws the feather icon and embeds manifest + version info

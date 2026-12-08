@@ -5,7 +5,7 @@ mod fonts;
 mod i18n;
 mod icon;
 mod pages;
-use tdc_sw_render as sw_render;
+use featherdisk_sw_render as sw_render;
 mod task;
 mod theme;
 mod util;
@@ -83,7 +83,7 @@ struct Host {
     window: Option<Arc<Window>>,
     egui_ctx: egui::Context,
     egui_state: Option<egui_winit::State>,
-    app: Option<app::TdcApp>,
+    app: Option<app::FeatherDiskApp>,
     renderer: sw_render::SwRenderer,
     repaint_at: Option<Instant>,
     last_frame: Instant,
@@ -116,7 +116,7 @@ impl ApplicationHandler<()> for Host {
         }
         let win_icon = Icon::from_rgba(icon::render(64), 64, 64).ok();
         let attrs = Window::default_attributes()
-            .with_title("Turbo Disk Cleaner")
+            .with_title("FeatherDisk")
             .with_inner_size(LogicalSize::new(1120.0, 740.0))
             .with_min_inner_size(LogicalSize::new(880.0, 560.0))
             .with_window_icon(win_icon);
@@ -135,7 +135,7 @@ impl ApplicationHandler<()> for Host {
             None,
             None,
         );
-        self.app = Some(app::TdcApp::new(&self.egui_ctx));
+        self.app = Some(app::FeatherDiskApp::new(&self.egui_ctx));
         self.egui_state = Some(state);
         window.request_redraw();
         self.window = Some(window);

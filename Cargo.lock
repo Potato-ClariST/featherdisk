@@ -699,6 +699,45 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "da7c62ceae207dd37ea5b845da6a0696c799f85e97da1ab5b7910be3c1c80223"
 
 [[package]]
+name = "featherdisk-app"
+version = "0.2.0"
+dependencies = [
+ "egui",
+ "egui-winit",
+ "egui_extras",
+ "embed-resource",
+ "featherdisk-core",
+ "featherdisk-sw-render",
+ "raw-window-handle",
+ "rfd",
+ "serde",
+ "serde_json",
+ "windows-sys 0.59.0",
+ "winit",
+]
+
+[[package]]
+name = "featherdisk-core"
+version = "0.2.0"
+dependencies = [
+ "blake3",
+ "rayon",
+ "serde_json",
+ "tempfile",
+ "trash",
+ "windows-sys 0.59.0",
+ "xxhash-rust",
+]
+
+[[package]]
+name = "featherdisk-sw-render"
+version = "0.2.0"
+dependencies = [
+ "egui",
+ "windows-sys 0.59.0",
+]
+
+[[package]]
 name = "find-msvc-tools"
 version = "0.1.17"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2017,45 +2056,6 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.10",
-]
-
-[[package]]
-name = "tdc-app"
-version = "0.1.0"
-dependencies = [
- "egui",
- "egui-winit",
- "egui_extras",
- "embed-resource",
- "raw-window-handle",
- "rfd",
- "serde",
- "serde_json",
- "tdc-core",
- "tdc-sw-render",
- "windows-sys 0.59.0",
- "winit",
-]
-
-[[package]]
-name = "tdc-core"
-version = "0.1.0"
-dependencies = [
- "blake3",
- "rayon",
- "serde_json",
- "tempfile",
- "trash",
- "windows-sys 0.59.0",
- "xxhash-rust",
-]
-
-[[package]]
-name = "tdc-sw-render"
-version = "0.1.0"
-dependencies = [
- "egui",
- "windows-sys 0.59.0",
 ]
 
 [[package]]

@@ -1,8 +1,8 @@
 //! Read-only check of program listing and remnant detection on this PC.
-//! `cargo run --release -p tdc-core --example programs [name filter]`
+//! `cargo run --release -p featherdisk-core --example programs [name filter]`
 //! Nothing is uninstalled or deleted.
 
-use tdc_core::{orphans, programs, uninstall, Progress};
+use featherdisk_core::{orphans, programs, uninstall, Progress};
 
 fn main() {
     let filter = std::env::args().nth(1).unwrap_or_default().to_lowercase();

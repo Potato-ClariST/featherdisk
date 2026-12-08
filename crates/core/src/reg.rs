@@ -241,7 +241,7 @@ mod tests {
 
     #[test]
     fn export_and_delete_roundtrip() {
-        let key = RegPath::new(Hive::CurrentUser, View::Bit64, r"Software\TurboDiskCleanerTest");
+        let key = RegPath::new(Hive::CurrentUser, View::Bit64, r"Software\FeatherDiskTest");
         let st = Command::new("reg.exe")
             .args(["add", &key.child("Sub").reg_exe_name(), "/v", "x", "/d", "1", "/f"])
             .output()

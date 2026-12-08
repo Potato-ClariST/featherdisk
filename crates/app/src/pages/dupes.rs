@@ -9,8 +9,8 @@ use egui::{self, Align, Layout, RichText};
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::time::Duration;
-use tdc_core::delete::{self, UserDeleteMode, UserDeleteReport};
-use tdc_core::dupes::{self, DupGroup};
+use featherdisk_core::delete::{self, UserDeleteMode, UserDeleteReport};
+use featherdisk_core::dupes::{self, DupGroup};
 
 const MIN_SIZES: [(u64, &str); 5] =
     [(1, "min.any"), (100 << 10, "100 KB"), (1 << 20, "1 MB"), (10 << 20, "10 MB"), (100 << 20, "100 MB")];

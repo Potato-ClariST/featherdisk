@@ -11,12 +11,12 @@ use egui::{self, Align, Layout, RichText};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
-use tdc_core::delete::{self, UserDeleteMode};
-use tdc_core::drives::{self, DriveInfo};
-use tdc_core::junk::{self, CategoryScan, CleanReport};
-use tdc_core::leftovers::{self, Kind, Leftover};
-use tdc_core::rules::{self, Category, Group, Title};
-use tdc_core::{browser, Progress};
+use featherdisk_core::delete::{self, UserDeleteMode};
+use featherdisk_core::drives::{self, DriveInfo};
+use featherdisk_core::junk::{self, CategoryScan, CleanReport};
+use featherdisk_core::leftovers::{self, Kind, Leftover};
+use featherdisk_core::rules::{self, Category, Group, Title};
+use featherdisk_core::{browser, Progress};
 
 type ScanOut = (Vec<Category>, Vec<CategoryScan>);
 

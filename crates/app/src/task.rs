@@ -3,7 +3,7 @@
 use egui;
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
-use tdc_core::Progress;
+use featherdisk_core::Progress;
 
 pub struct Task<T> {
     pub progress: Progress,

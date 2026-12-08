@@ -3,7 +3,7 @@ resolver = "2"
 members = ["crates/core", "crates/sw-render", "crates/app"]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 license = "MIT"
 
@@ -15,9 +15,9 @@ strip = true
 panic = "abort"
 
 # Keep hot scanning & hashing crates at max speed.
-[profile.release.package.tdc-core]
+[profile.release.package.featherdisk-core]
 opt-level = 3
-[profile.release.package.tdc-sw-render]
+[profile.release.package.featherdisk-sw-render]
 opt-level = 3
 [profile.release.package.blake3]
 opt-level = 3

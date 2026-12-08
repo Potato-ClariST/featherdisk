@@ -11,9 +11,9 @@ use egui::{self, Align, Layout, RichText};
 use egui_extras::{Column, TableBuilder};
 use std::collections::HashSet;
 use std::path::PathBuf;
-use tdc_core::orphans::{self, Orphan};
-use tdc_core::programs::{self, Program};
-use tdc_core::uninstall::{self, Remnant, RemnantKind, RemovalReport, RunOutcome};
+use featherdisk_core::orphans::{self, Orphan};
+use featherdisk_core::programs::{self, Program};
+use featherdisk_core::uninstall::{self, Remnant, RemnantKind, RemovalReport, RunOutcome};
 
 #[derive(Clone, Copy, PartialEq)]
 enum Tab {

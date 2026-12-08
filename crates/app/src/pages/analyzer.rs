@@ -9,10 +9,10 @@ use egui::{self, Align, Layout, RichText};
 use egui_extras::{Column, TableBuilder};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-use tdc_core::delete::{self, UserDeleteMode, UserDeleteReport};
-use tdc_core::drives::{self, DriveInfo};
-use tdc_core::scan::{DirFiles, FxHashMap, ScanMethod, ScanResult, ScanTree};
-use tdc_core::{mft, walker};
+use featherdisk_core::delete::{self, UserDeleteMode, UserDeleteReport};
+use featherdisk_core::drives::{self, DriveInfo};
+use featherdisk_core::scan::{DirFiles, FxHashMap, ScanMethod, ScanResult, ScanTree};
+use featherdisk_core::{mft, walker};
 
 #[derive(Clone, PartialEq)]
 enum Target {

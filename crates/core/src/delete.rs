@@ -1,5 +1,5 @@
 //! Deleting files: permanent for junk, Recycle Bin (by default) for user files.
-//! Every deletion is appended to a log under %LOCALAPPDATA%\TurboDiskCleaner\logs.
+//! Every deletion is appended to a log under %LOCALAPPDATA%\FeatherDisk\logs.
 
 use crate::safety;
 use crate::Progress;
@@ -111,7 +111,7 @@ pub fn delete_user_files(paths: &[PathBuf], mode: UserDeleteMode, p: &Progress) 
 
 pub fn log_dir() -> PathBuf {
     let base = std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
-    base.join("TurboDiskCleaner").join("logs")
+    base.join("FeatherDisk").join("logs")
 }
 
 /// Append deleted paths to a per-run log file. Logging failures are ignored.

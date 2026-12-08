@@ -78,12 +78,12 @@ BEGIN
   BEGIN
     BLOCK "040904B0"
     BEGIN
-      VALUE "CompanyName", "Turbo Disk Cleaner"
-      VALUE "FileDescription", "Turbo Disk Cleaner"
+      VALUE "CompanyName", "FeatherDisk"
+      VALUE "FileDescription", "FeatherDisk"
       VALUE "FileVersion", "{version}"
-      VALUE "InternalName", "TurboDiskCleaner"
-      VALUE "OriginalFilename", "TurboDiskCleaner.exe"
-      VALUE "ProductName", "Turbo Disk Cleaner"
+      VALUE "InternalName", "FeatherDisk"
+      VALUE "OriginalFilename", "FeatherDisk.exe"
+      VALUE "ProductName", "FeatherDisk"
       VALUE "ProductVersion", "{version}"
     END
   END
