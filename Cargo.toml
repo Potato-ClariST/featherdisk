@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/core", "crates/app"]
+members = ["crates/core", "crates/sw-render", "crates/app"]
 
 [workspace.package]
 version = "0.1.0"
@@ -16,6 +16,8 @@ panic = "abort"
 
 # Keep hot scanning & hashing crates at max speed.
 [profile.release.package.tdc-core]
+opt-level = 3
+[profile.release.package.tdc-sw-render]
 opt-level = 3
 [profile.release.package.blake3]
 opt-level = 3

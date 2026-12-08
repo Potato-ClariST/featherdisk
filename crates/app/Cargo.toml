@@ -12,6 +12,7 @@ path = "src/main.rs"
 
 [dependencies]
 tdc-core = { path = "../core" }
+tdc-sw-render = { path = "../sw-render" }
 egui = { version = "0.31", default-features = false }
 egui-winit = { version = "0.31", default-features = false }
 egui_extras = { version = "0.31", default-features = false }

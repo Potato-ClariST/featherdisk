@@ -5,7 +5,7 @@ mod fonts;
 mod i18n;
 mod icon;
 mod pages;
-mod sw_render;
+use tdc_sw_render as sw_render;
 mod task;
 mod theme;
 mod util;
@@ -86,6 +86,7 @@ struct Host {
     app: Option<app::TdcApp>,
     renderer: sw_render::SwRenderer,
     repaint_at: Option<Instant>,
+    last_frame: Instant,
     proxy: EventLoopProxy<()>,
     ctrl: bool,
     pending_events: Vec<egui::Event>,
@@ -100,6 +101,7 @@ impl Host {
             app: None,
             renderer: sw_render::SwRenderer::default(),
             repaint_at: None,
+            last_frame: Instant::now(),
             proxy,
             ctrl: false,
             pending_events: Vec::new(),
@@ -172,6 +174,8 @@ impl ApplicationHandler<()> for Host {
                 }
             }
             WindowEvent::RedrawRequested => {
+                let frame_start = Instant::now();
+                self.last_frame = frame_start;
                 let mut raw_input = state.take_egui_input(window);
                 if !self.pending_events.is_empty() {
                     raw_input.events.append(&mut self.pending_events);
@@ -192,8 +196,9 @@ impl ApplicationHandler<()> for Host {
                     }
                     let delay = vp.repaint_delay;
                     if delay.is_zero() {
-                        self.repaint_at = None;
-                        window.request_redraw();
+                        // Pace continuous repaints (e.g. scroll deceleration) to 120 Hz
+                        // so Win32 mouse/wheel messages drain before the next frame.
+                        self.repaint_at = Some(self.last_frame + Duration::from_millis(8));
                     } else if delay < Duration::from_secs(3600) {
                         self.repaint_at = Some(Instant::now() + delay);
                     } else {

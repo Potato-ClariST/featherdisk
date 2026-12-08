@@ -2032,6 +2032,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tdc-core",
+ "tdc-sw-render",
  "windows-sys 0.59.0",
  "winit",
 ]
@@ -2047,6 +2048,14 @@ dependencies = [
  "trash",
  "windows-sys 0.59.0",
  "xxhash-rust",
+]
+
+[[package]]
+name = "tdc-sw-render"
+version = "0.1.0"
+dependencies = [
+ "egui",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
